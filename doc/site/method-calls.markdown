@@ -21,6 +21,20 @@ The argument list can also be empty:
 list.clear()
 </pre>
 
+A method with many options usually takes them as a [map][]. The arguments for it
+can be written with their names:
+
+<pre class="snippet">
+window.open("Help", width: 400, height: 300)
+window.open("Help", {"width": 400, "height": 300}) // The same.
+</pre>
+
+Arguments with names come last, and all of them together are one argument: the
+method here is `open(title, options)`. The names are the keys of the map, not the
+names of the method's parameters.
+
+[map]: maps.html
+
 The VM executes a method call like so:
 
 1. Evaluate the receiver and arguments from left to right.

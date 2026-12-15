@@ -1744,6 +1744,8 @@ static void expression(Compiler* compiler);
 static void statement(Compiler* compiler);
 static void definition(Compiler* compiler);
 static void parsePrecedence(Compiler* compiler, Precedence precedence);
+static void callMethod(Compiler* compiler, int numArgs, std::string_view name);
+static void loadCoreVariable(Compiler* compiler, std::string_view name);
 
 // Replaces the placeholder argument for a previous CODE_JUMP or CODE_JUMP_IF
 // instruction with an offset that jumps to the current end of bytecode.
@@ -1947,6 +1949,56 @@ static Signature signatureFromToken(Compiler* compiler, SignatureType type)
   return {name, type};
 }
 
+// Returns true if a named argument, `name: value`, is next. A keyword is a valid
+// name: a ":" has no other meaning after one here.
+static bool peekNamedArgument(Compiler* compiler)
+{
+  TokenType type = peek(compiler);
+  bool isName = type == TokenType::Name ||
+                (type >= TokenType::Break && type <= TokenType::While);
+  return isName && peekNext(compiler) == TokenType::Colon;
+}
+
+// Compiles the named arguments at the end of an argument list. Together they are
+// a single argument, a map: `a: 1, b: 2` is compiled as `{"a": 1, "b": 2}`.
+static void namedArguments(Compiler* compiler)
+{
+  loadCoreVariable(compiler, "Map");
+  callMethod(compiler, 0, "new()");
+
+  Buffer<std::string_view> names(compiler->vm());
+  do
+  {
+    ignoreNewlines(compiler);
+
+    // Allow a trailing comma, as in a map.
+    if (peek(compiler) == TokenType::RightParen) break;
+
+    if (!peekNamedArgument(compiler))
+    {
+      error(compiler, "Arguments without a name go before those with one.");
+      expression(compiler);
+      emitOp(compiler, CODE_POP);
+      continue;
+    }
+
+    nextToken(compiler->parser);
+    std::string_view name = compiler->parser->previous.text;
+    if (std::ranges::contains(names, name))
+    {
+      error(compiler, "There is an argument with this name already.");
+    }
+    names.write(name);
+    emitConstant(compiler, wrenNewString(compiler->vm(), name));
+
+    consume(compiler, TokenType::Colon, "Expect ':' after argument name.");
+    ignoreNewlines(compiler);
+    expression(compiler);
+    callMethod(compiler, 2, "addCore_(_,_)");
+  }
+  while (match(compiler, TokenType::Comma));
+}
+
 // Parses a comma-separated list of arguments. Modifies [signature] to include
 // the arity of the argument list.
 static void finishArgumentList(Compiler* compiler, Signature* signature)
@@ -1955,6 +2007,14 @@ static void finishArgumentList(Compiler* compiler, Signature* signature)
   {
     ignoreNewlines(compiler);
     validateNumParameters(compiler, ++signature->arity);
+
+    // Named arguments come last. A subscript cannot have them.
+    if (signature->type == SignatureType::Method && peekNamedArgument(compiler))
+    {
+      namedArguments(compiler);
+      break;
+    }
+
     expression(compiler);
   }
   while (match(compiler, TokenType::Comma));
