@@ -46,6 +46,7 @@ static void dumpObject(const Obj* obj)
   const void* address = obj;
   switch (obj->type)
   {
+    case ObjType::None:     printf("[free %p]", address); break;
     case ObjType::Class:
       printf("[class %s %p]",
              static_cast<const ObjClass*>(obj)->name->value, address);

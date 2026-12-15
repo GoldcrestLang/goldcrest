@@ -69,6 +69,12 @@ up its memory by recursing.
   and ranges no longer go through a method call, and every other call does a
   little less: scripts that mostly calculate take about two thirds of the time,
   others nine tenths. They behave as before.
+- Objects of up to 256 bytes are made in blocks of 16 KB, where each used to have
+  an allocation of its own, and take 8 bytes less. Scripts that make many objects,
+  like strings, instances, closures and fibers, take from three fifths to nine
+  tenths of the time, and so does collecting garbage. `reallocateFn` is asked for
+  the blocks. Foreign objects that are collected together are finalized in no
+  particular order; it was the newest first.
 - Recursion without an end is the runtime error "Stack overflow.", at 65536
   calls in one fiber, where it used to take all the memory there is.
 - The stack trace of an error is cut to 20 calls from each end when it has more

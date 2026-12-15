@@ -23,10 +23,12 @@ endif()
 option(WREN_ASSERTIONS "Check the VM's invariants while it runs (slow)")
 option(WREN_PLAIN_VALUES "Values as structs instead of NaN-tagged doubles")
 option(WREN_GC_STRESS "Collect garbage on every allocation (very slow)")
+option(WREN_SEPARATE_OBJECTS "An allocation for every object, for ASan and valgrind")
 target_compile_definitions(wren PUBLIC
   $<$<BOOL:${WREN_ASSERTIONS}>:DEBUG>
   $<$<BOOL:${WREN_PLAIN_VALUES}>:WREN_NAN_TAGGING=0>
-  $<$<BOOL:${WREN_GC_STRESS}>:WREN_DEBUG_GC_STRESS=1>)
+  $<$<BOOL:${WREN_GC_STRESS}>:WREN_DEBUG_GC_STRESS=1>
+  $<$<BOOL:${WREN_SEPARATE_OBJECTS}>:WREN_DEBUG_SEPARATE_OBJECTS=1>)
 
 # The runner for test/: runs a script, with the API tests' foreign methods.
 file(GLOB WREN_TEST_SOURCES CONFIGURE_DEPENDS test/*.cpp test/api/*.cpp)

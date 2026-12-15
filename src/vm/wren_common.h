@@ -61,6 +61,13 @@
   #define WREN_DEBUG_GC_STRESS 0
 #endif
 
+// Set this to true to give every object an allocation of its own instead of a
+// cell in a block: see wren_heap.h. Tools that find invalid memory accesses see
+// the use of an object that has been collected only then.
+#ifndef WREN_DEBUG_SEPARATE_OBJECTS
+  #define WREN_DEBUG_SEPARATE_OBJECTS 0
+#endif
+
 // Set this to true to log memory operations as they occur.
 #ifndef WREN_DEBUG_TRACE_MEMORY
   #define WREN_DEBUG_TRACE_MEMORY 0

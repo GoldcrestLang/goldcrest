@@ -1,9 +1,11 @@
 // wren.hpp: calls into Wren and their answers, C++ functions that a script
-// calls, the callbacks, and where the running script is.
+// calls, the callbacks, where the running script is, and the memory of a VM.
 
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <map>
 #include <optional>
 #include <ranges>
 #include <stdexcept>
@@ -483,8 +485,160 @@ static void testVariableHints()
   check(hint("Unheard.of").empty(), "nothing to say");
 }
 
+// What a VM has allocated.
+struct Memory
+{
+  std::map<void*, size_t> sizes;
+  size_t inUse = 0;
+  int errors = 0;
+
+  static void* reallocate(void* memory, size_t size, void* userData)
+  {
+    Memory& self = *static_cast<Memory*>(userData);
+    if (memory != nullptr)
+    {
+      const auto found = self.sizes.find(memory);
+      if (found == self.sizes.end())
+      {
+        self.errors++;
+        return nullptr;
+      }
+      self.inUse -= found->second;
+      self.sizes.erase(found);
+    }
+    if (size == 0)
+    {
+      std::free(memory);
+      return nullptr;
+    }
+
+    memory = std::realloc(memory, size);
+    self.sizes[memory] = size;
+    self.inUse += size;
+    return memory;
+  }
+};
+
+static int tokensMade = 0;
+static int tokensFinalized = 0;
+
+// Objects of all sizes, some in between collected and their memory used again,
+// and foreign ones that are collected together with their class.
+static const char* kHeapScript = R"(
+class Pair {
+  construct new(a, b) {
+    _a = a
+    _b = b
+  }
+  a { _a }
+  b { _b }
+}
+
+class Empty {
+  construct new() {}
+}
+
+class Heap {
+  static fill() {
+    __kept = []
+    __empty = []
+    for (i in 0...20000) {
+      var name = "x" * (i % 400)
+      var pair = Pair.new(i, name)
+      if (i % 3 == 0) __kept.add([pair, i..i + 1, {i: name}, Fn.new { pair }])
+      var empty = Empty.new()
+      if (i % 3 == 0) __empty.add(empty)
+      if (i % 5000 == 0) System.gc()
+    }
+    System.gc()
+    for (i in 0...5000) Pair.new(i, i.toString)
+  }
+
+  static isIntact {
+    var i = 0
+    for (kept in __kept) {
+      var pair = kept[0]
+      var name = "x" * (i % 400)
+      if (pair.a != i || pair.b != name || kept[1] != (i..i + 1)) return false
+      if (kept[2][i] != name || kept[3].call() != pair) return false
+      i = i + 3
+    }
+    for (empty in __empty) {
+      if (!(empty is Empty)) return false
+    }
+    return __kept.count == 6667 && __empty.count == 6667
+  }
+
+  static drop() {
+    __kept = null
+    __empty = null
+    System.gc()
+  }
+
+  static tokens() {
+    for (i in 0...100) {
+      foreign class Token {
+        construct new() {}
+      }
+      Token.new()
+      Token.new()
+    }
+  }
+}
+)";
+
+static void testHeap()
+{
+  Memory memory;
+  WrenConfiguration config;
+  wrenInitConfiguration(&config);
+  config.reallocateFn = Memory::reallocate;
+  config.userData = &memory;
+  config.bindForeignClassFn = [](WrenVM*, const char*, const char*)
+  {
+    return WrenForeignClassMethods{
+        .allocate = [](WrenVM* vm)
+        {
+          *static_cast<int*>(wrenSetSlotNewForeign(vm, 0, 0, sizeof(int))) =
+              ++tokensMade;
+        },
+        .finalize = [](void* data)
+        {
+          if (*static_cast<int*>(data) > 0) tokensFinalized++;
+        }};
+  };
+
+  WrenVM* vm = wrenNewVM(&config);
+  const auto run = [vm](const char* source)
+  {
+    return wrenInterpret(vm, "main", source) == WREN_RESULT_SUCCESS;
+  };
+
+  check(run(kHeapScript), "a script for the heap");
+  check(run("Heap.drop()"), "nothing yet");
+  const size_t before = memory.inUse;
+
+  check(run("Heap.fill()"), "objects of all sizes");
+  check(run("if (!Heap.isIntact) Fiber.abort(\"broken\")"), "are intact");
+  const size_t filled = memory.inUse;
+  check(run("Heap.drop()"), "and go");
+  check(filled > before + 4'000'000, "they took memory");
+
+  // A collection leaves as much as the next one is put off by.
+  check(memory.inUse < before + 2 * config.minHeapSize, "and gave it back");
+
+  check(run("Heap.tokens()\nSystem.gc()"), "foreign objects");
+  check(tokensMade == 200 && tokensFinalized == 200, "finalized once each");
+
+  check(run("var Last = Heap.fill()"), "a heap to free at the end");
+  wrenFreeVM(vm);
+  check(memory.inUse == 0 && memory.sizes.empty(), "nothing is left");
+  check(memory.errors == 0, "and nothing was freed twice");
+}
+
 int main()
 {
+  testHeap();
   testBinding();
   testCalls();
   testNearest();

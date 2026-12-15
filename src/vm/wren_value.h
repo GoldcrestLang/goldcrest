@@ -46,8 +46,11 @@
 // defined, Nan tagging is used.
 
 // Identifies which specific type a heap-allocated object is.
-enum class ObjType
+enum class ObjType : uint8_t
 {
+  // No object: free memory, see wren_heap.h.
+  None,
+
   Class,
   Closure,
   Fiber,
@@ -74,9 +77,6 @@ struct Obj
 
   // The object's class.
   ObjClass* classObj = nullptr;
-
-  // The next object in the linked list of all currently allocated objects.
-  Obj* next = nullptr;
 
   explicit Obj(ObjType type) : type(type) {}
 
@@ -655,9 +655,13 @@ struct ObjForeign : Obj
 {
   static constexpr ObjType TYPE = ObjType::Foreign;
 
+  // What to call with [data] when the object is collected, or nullptr. Its class
+  // may be gone by then.
+  WrenFinalizerFn finalize;
+
   uint8_t data[FLEXIBLE_ARRAY];
 
-  ObjForeign() : Obj(TYPE) {}
+  explicit ObjForeign(WrenFinalizerFn finalize) : Obj(TYPE), finalize(finalize) {}
 };
 
 struct ObjInstance : Obj
@@ -959,8 +963,8 @@ void wrenGrayBuffer(WrenVM* vm, const ValueBuffer& buffer);
 // (in use and fully traversed).
 void wrenBlackenObjects(WrenVM* vm);
 
-// Releases all memory owned by [obj], including [obj] itself.
-void wrenFreeObj(WrenVM* vm, Obj* obj);
+// Releases all memory owned by [obj], but not that of [obj] itself: see Heap.
+void wrenDestroyObj(WrenVM* vm, Obj* obj);
 
 // Returns the class of [value].
 //

@@ -1428,8 +1428,8 @@ void wrenInitializeCore(WrenVM* vm)
   //
   // These all currently have a nullptr classObj pointer, so go back and assign
   // them now that the string class is known.
-  for (Obj* obj = vm->first; obj != nullptr; obj = obj->next)
+  vm->heap.forEach([vm](Obj* obj)
   {
     if (obj->type == ObjType::String) obj->classObj = vm->stringClass;
-  }
+  });
 }

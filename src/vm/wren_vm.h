@@ -3,6 +3,7 @@
 
 #include "wren_common.h"
 #include "wren_compiler.h"
+#include "wren_heap.h"
 #include "wren_value.h"
 #include "wren_utils.h"
 
@@ -98,9 +99,6 @@ struct WrenVM
   // The number of total allocated bytes that will trigger the next GC.
   size_t nextGC;
 
-  // The first object in the linked list of all currently allocated objects.
-  Obj* first = nullptr;
-
   // The "gray" set for the garbage collector. This is the stack of unprocessed
   // objects while a garbage collection pass is in process.
   Obj** gray;
@@ -125,6 +123,9 @@ struct WrenVM
 
   WrenConfiguration config;
 
+  // All the objects.
+  Heap heap{config};
+
   // Loop iterations and calls left until [config.interruptFn] is called.
   int interruptCountdown = INTERRUPT_INTERVAL;
 
@@ -148,6 +149,10 @@ struct WrenVM
     return wrenSymbolTableEnsure(methodNames, name);
   }
 };
+
+// Counts [newBytes] about to be allocated, and collects garbage first if it is
+// time to.
+void wrenCountBytes(WrenVM* vm, size_t newBytes);
 
 // A generic allocation function that handles all explicit memory management.
 // It's used like so:

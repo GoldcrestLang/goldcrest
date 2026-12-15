@@ -36,11 +36,11 @@ template <typename T, typename... Args>
 static T* newObj(WrenVM* vm, ObjClass* classObj, size_t extraBytes,
                  Args&&... args)
 {
-  void* memory = wrenReallocate(vm, nullptr, 0, sizeof(T) + extraBytes);
+  const size_t size = sizeof(T) + extraBytes;
+  wrenCountBytes(vm, size);
+  void* memory = vm->heap.allocate(size);
   T* object = new (memory) T(std::forward<Args>(args)...);
   object->classObj = classObj;
-  object->next = vm->first;
-  vm->first = object;
   return object;
 }
 
@@ -50,6 +50,7 @@ static void visit(Obj* obj, Function function)
 {
   switch (obj->type)
   {
+    case ObjType::None:     UNREACHABLE(); break;
     case ObjType::Class:    function(static_cast<ObjClass*>(obj)); break;
     case ObjType::Closure:  function(static_cast<ObjClosure*>(obj)); break;
     case ObjType::Fiber:    function(static_cast<ObjFiber*>(obj)); break;
@@ -225,7 +226,8 @@ void wrenEnsureStack(WrenVM* vm, ObjFiber* fiber, int needed)
 
 ObjForeign* wrenNewForeign(WrenVM* vm, ObjClass* classObj, size_t size)
 {
-  ObjForeign* object = newObj<ObjForeign>(vm, classObj, size);
+  ObjForeign* object = newObj<ObjForeign>(vm, classObj, size,
+                                          classObj->foreign.finalize);
 
   // Zero out the bytes.
   memset(object->data, 0, size);
@@ -1055,23 +1057,20 @@ void wrenBlackenObjects(WrenVM* vm)
   }
 }
 
-void wrenFreeObj(WrenVM* vm, Obj* obj)
+void wrenDestroyObj(WrenVM* vm, Obj* obj)
 {
 #if WREN_DEBUG_TRACE_MEMORY
-  printf("free ");
-  wrenDumpValue(Value(obj));
-  printf(" @ %p\n", obj);
+  // Not its value: what it refers to may be gone.
+  printf("free %p\n", static_cast<void*>(obj));
 #endif
 
   if (obj->type == ObjType::Foreign)
   {
     ObjForeign* foreign = static_cast<ObjForeign*>(obj);
-    const WrenFinalizerFn finalize = foreign->classObj->foreign.finalize;
-    if (finalize != nullptr) finalize(foreign->data);
+    if (foreign->finalize != nullptr) foreign->finalize(foreign->data);
   }
 
   visit(obj, [](auto* object) { std::destroy_at(object); });
-  wrenReallocate(vm, obj, 0, 0);
 }
 
 ObjClass* wrenGetClass(WrenVM* vm, Value value)

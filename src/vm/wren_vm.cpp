@@ -82,13 +82,11 @@ WrenVM::WrenVM(const WrenConfiguration& config)
 WrenVM::~WrenVM()
 {
   // Free all of the GC objects.
-  Obj* obj = first;
-  while (obj != nullptr)
+  heap.sweep([this](Obj* obj)
   {
-    Obj* next = obj->next;
-    wrenFreeObj(this, obj);
-    obj = next;
-  }
+    wrenDestroyObj(this, obj);
+    return false;
+  }, 0);
 
   // Free up the GC gray set.
   config.reallocateFn(gray, 0, config.userData);
@@ -175,30 +173,26 @@ void wrenCollectGarbage(WrenVM* vm)
   // reachable objects.
   wrenBlackenObjects(vm);
 
-  // Collect the white objects.
-  Obj** obj = &vm->first;
-  while (*obj != nullptr)
-  {
-    if (!((*obj)->isDark))
-    {
-      // This object wasn't reached, so remove it from the list and free it.
-      Obj* unreached = *obj;
-      *obj = unreached->next;
-      wrenFreeObj(vm, unreached);
-    }
-    else
-    {
-      // This object was reached, so unmark it (for the next GC) and move on to
-      // the next.
-      (*obj)->isDark = false;
-      obj = &(*obj)->next;
-    }
-  }
-
   // Calculate the next gc point, this is the current allocation plus
   // a configured percentage of the current allocation.
   vm->nextGC = vm->bytesAllocated + ((vm->bytesAllocated * vm->config.heapGrowthPercent) / 100);
   if (vm->nextGC < vm->config.minHeapSize) vm->nextGC = vm->config.minHeapSize;
+
+  // Collect the white objects. What there is room for until the next collection
+  // can stay allocated.
+  vm->heap.sweep([vm](Obj* obj)
+  {
+    if (!obj->isDark)
+    {
+      // This object wasn't reached.
+      wrenDestroyObj(vm, obj);
+      return false;
+    }
+
+    // This object was reached, so unmark it (for the next GC).
+    obj->isDark = false;
+    return true;
+  }, vm->nextGC - vm->bytesAllocated);
 
 #if WREN_DEBUG_TRACE_MEMORY || WREN_DEBUG_TRACE_GC
   double elapsed = ((double)clock() / CLOCKS_PER_SEC) - startTime;
@@ -211,6 +205,16 @@ void wrenCollectGarbage(WrenVM* vm)
          (unsigned long)vm->nextGC,
          elapsed*1000.0);
 #endif
+}
+
+void wrenCountBytes(WrenVM* vm, size_t newBytes)
+{
+  vm->bytesAllocated += newBytes;
+
+  if (WREN_DEBUG_GC_STRESS || vm->bytesAllocated > vm->nextGC)
+  {
+    wrenCollectGarbage(vm);
+  }
 }
 
 void* wrenReallocate(WrenVM* vm, void* memory, size_t oldSize, size_t newSize)
@@ -226,15 +230,11 @@ void* wrenReallocate(WrenVM* vm, void* memory, size_t oldSize, size_t newSize)
   // are being completely deallocated, we don't track that (since we don't
   // track the original size). Instead, that will be handled while marking
   // during the next GC.
-  vm->bytesAllocated += newSize - oldSize;
-
-#if WREN_DEBUG_GC_STRESS
+  //
   // Since collecting calls this function to free things, make sure we don't
   // recurse.
-  if (newSize > 0) wrenCollectGarbage(vm);
-#else
-  if (newSize > 0 && vm->bytesAllocated > vm->nextGC) wrenCollectGarbage(vm);
-#endif
+  if (newSize > 0) wrenCountBytes(vm, newSize - oldSize);
+  else vm->bytesAllocated -= oldSize;
 
   return vm->config.reallocateFn(memory, newSize, vm->config.userData);
 }
