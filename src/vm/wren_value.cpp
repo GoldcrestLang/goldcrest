@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -11,19 +13,15 @@
 #endif
 
 // TODO: Tune these.
-// The initial (and minimum) capacity of a non-empty list or map object.
-static constexpr int MIN_CAPACITY = 16;
+// The number of entries a map has room for at first, and the most it has
+// without a hash table.
+static constexpr uint32_t SMALL_MAP_ROOM = 8;
 
 // The rate at which a collection's capacity grows when the size exceeds the
 // current capacity. The new capacity will be determined by *multiplying* the
 // old capacity by this. Growing geometrically is necessary to ensure that
 // adding to a collection has O(1) amortized complexity.
 static constexpr int GROW_FACTOR = 2;
-
-// The maximum percentage of map entries that can be filled before the map is
-// grown. A lower load takes more memory but reduces collisions which makes
-// lookup faster.
-static constexpr int MAP_LOAD_PERCENT = 75;
 
 // The number of call frames initially allocated when a fiber is created. Making
 // this smaller makes fibers use less memory (at first) but spends more time
@@ -394,186 +392,144 @@ static uint32_t hashValue(Value value)
   return value.isObj() ? hashObject(value.asObj()) : hashBits(value.bits());
 }
 
-// Looks for an entry with [key] in an array of [capacity] [entries].
-//
-// If found, sets [result] to point to it and returns `true`. Otherwise,
-// returns `false` and points [result] to the entry where the key/value pair
-// should be inserted.
-static bool findEntry(MapEntry* entries, uint32_t capacity, Value key,
-                      MapEntry** result)
+// The index of the entry of [key] in [map], or NO_ENTRY. When the map has a hash
+// table, [slot] becomes the key's slot: the one with that entry, or the empty
+// one where it belongs.
+static uint32_t findEntry(const ObjMap* map, Value key, uint32_t* slot)
 {
-  // If there is no entry array (an empty map), we definitely won't find it.
-  if (capacity == 0) return false;
-
-  // Figure out where to insert it in the table. Use open addressing and
-  // basic linear probing.
-  uint32_t startIndex = hashValue(key) % capacity;
-  uint32_t index = startIndex;
-
-  // If we pass a tombstone and don't end up finding the key, its entry will
-  // be re-used for the insert.
-  MapEntry* tombstone = nullptr;
-
-  // Walk the probe sequence until we've tried every slot.
-  do
+  // The key of a removed entry is equal to none.
+  if (map->numSlots == 0)
   {
-    MapEntry* entry = &entries[index];
-
-    if (entry->key.isUndefined())
+    for (uint32_t i = map->first; i < map->used; i++)
     {
-      // If we found an empty slot, the key is not in the table. If we found a
-      // slot that contains a deleted key, we have to keep looking.
-      if (entry->value.isFalse())
-      {
-        // We found an empty slot, so we've reached the end of the probe
-        // sequence without finding the key. If we passed a tombstone, then
-        // that's where we should insert the item, otherwise, put it here at
-        // the end of the sequence.
-        *result = tombstone != nullptr ? tombstone : entry;
-        return false;
-      }
-      else
-      {
-        // We found a tombstone. We need to keep looking in case the key is
-        // after it, but we'll use this entry as the insertion point if the
-        // key ends up not being found.
-        if (tombstone == nullptr) tombstone = entry;
-      }
-    }
-    else if (wrenValuesEqual(entry->key, key))
-    {
-      // We found the key.
-      *result = entry;
-      return true;
+      if (wrenValuesEqual(map->entries[i].key, key)) return i;
     }
 
-    // Try the next slot.
-    index = (index + 1) % capacity;
+    return ObjMap::NO_ENTRY;
   }
-  while (index != startIndex);
 
-  // If we get here, the table is full of tombstones. Return the first one we
-  // found.
-  ASSERT(tombstone != nullptr, "Map should have tombstones or empty entries.");
-  *result = tombstone;
-  return false;
+  // There always is an empty slot to stop at: the entries have less room than
+  // there are slots.
+  const uint32_t mask = map->numSlots - 1;
+  *slot = hashValue(key) & mask;
+  while (map->slots[*slot] != ObjMap::NO_ENTRY &&
+         !wrenValuesEqual(map->entries[map->slots[*slot]].key, key))
+  {
+    *slot = (*slot + 1) & mask;
+  }
+
+  return map->slots[*slot];
 }
 
-// Inserts [key] and [value] in the array of [entries] with the given
-// [capacity].
-//
-// Returns `true` if this is the first time [key] was added to the map.
-static bool insertEntry(MapEntry* entries, uint32_t capacity,
-                        Value key, Value value)
+// Makes the arrays of [map] anew, without the entries that were removed and
+// with room for about twice as many as are left.
+static void rebuildMap(WrenVM* vm, ObjMap* map)
 {
-  ASSERT(entries != nullptr, "Should ensure capacity before inserting.");
-
-  MapEntry* entry;
-  if (findEntry(entries, capacity, key, &entry))
+  uint32_t room = SMALL_MAP_ROOM;
+  uint32_t numSlots = 0;
+  if (map->count * GROW_FACTOR > room)
   {
-    // Already present, so just replace the value.
-    entry->value = value;
-    return false;
-  }
-  else
-  {
-    entry->key = key;
-    entry->value = value;
-    return true;
-  }
-}
-
-// Updates [map]'s entry array to [capacity].
-static void resizeMap(WrenVM* vm, ObjMap* map, uint32_t capacity)
-{
-  // Create the new empty hash table.
-  auto entries = makeVmArray<MapEntry>(vm, capacity);
-  for (uint32_t i = 0; i < capacity; i++)
-  {
-    entries[i] = {UNDEFINED_VAL, FALSE_VAL};
+    // Three quarters of the slots get an entry at most. Fewer would take more
+    // memory, but reduce collisions which makes lookup faster.
+    numSlots = std::bit_ceil(map->count * GROW_FACTOR / 3 * 4);
+    room = numSlots / 4 * 3;
   }
 
-  // Re-add the existing entries.
-  for (uint32_t i = 0; i < map->capacity; i++)
+  auto entries = makeVmArray<MapEntry>(vm, room);
+  VmArray<uint32_t> slots(nullptr, {vm});
+  if (numSlots > 0)
+  {
+    slots = makeVmArray<uint32_t>(vm, numSlots);
+    std::fill_n(slots.get(), numSlots, ObjMap::NO_ENTRY);
+  }
+
+  uint32_t used = 0;
+  for (uint32_t i = map->first; i < map->used; i++)
   {
     const MapEntry& entry = map->entries[i];
-
-    // Don't copy empty entries or tombstones.
     if (entry.key.isUndefined()) continue;
 
-    insertEntry(entries.get(), capacity, entry.key, entry.value);
+    if (numSlots > 0)
+    {
+      // The keys are all different, so any empty slot will do.
+      uint32_t slot = hashValue(entry.key) & (numSlots - 1);
+      while (slots[slot] != ObjMap::NO_ENTRY) slot = (slot + 1) & (numSlots - 1);
+      slots[slot] = used;
+    }
+
+    entries[used++] = entry;
   }
 
-  // Replace the array.
   map->entries = std::move(entries);
-  map->capacity = capacity;
+  map->slots = std::move(slots);
+  map->room = room;
+  map->numSlots = numSlots;
+  map->used = used;
+  map->first = 0;
 }
 
 Value wrenMapGet(const ObjMap* map, Value key)
 {
-  MapEntry* entry;
-  if (findEntry(map->entries.get(), map->capacity, key, &entry)) return entry->value;
-
-  return UNDEFINED_VAL;
+  uint32_t slot = 0;
+  const uint32_t index = findEntry(map, key, &slot);
+  return index != ObjMap::NO_ENTRY ? map->entries[index].value : UNDEFINED_VAL;
 }
 
 void wrenMapSet(WrenVM* vm, ObjMap* map, Value key, Value value)
 {
-  // If the map is getting too full, make room first.
-  if (map->count + 1 > map->capacity * MAP_LOAD_PERCENT / 100)
+  uint32_t slot = 0;
+  const uint32_t index = findEntry(map, key, &slot);
+  if (index != ObjMap::NO_ENTRY)
   {
-    // Figure out the new hash table size.
-    uint32_t capacity = map->capacity * GROW_FACTOR;
-    if (capacity < MIN_CAPACITY) capacity = MIN_CAPACITY;
-
-    resizeMap(vm, map, capacity);
+    // Already present, so just replace the value.
+    map->entries[index].value = value;
+    return;
   }
 
-  if (insertEntry(map->entries.get(), map->capacity, key, value))
+  // Make room first if there is none, or if there is far too much of it.
+  if (map->used == map->room ||
+      (map->numSlots > 0 && map->count < map->room / 8))
   {
-    // A new key was added.
-    map->count++;
+    rebuildMap(vm, map);
+    findEntry(map, key, &slot);
   }
+
+  if (map->numSlots > 0) map->slots[slot] = map->used;
+  map->entries[map->used++] = {key, value};
+  map->count++;
 }
 
 void wrenMapClear(ObjMap* map)
 {
   map->entries.reset();
-  map->capacity = 0;
+  map->slots.reset();
+  map->room = 0;
+  map->numSlots = 0;
   map->count = 0;
+  map->used = 0;
+  map->first = 0;
 }
 
-Value wrenMapRemoveKey(WrenVM* vm, ObjMap* map, Value key)
+Value wrenMapRemoveKey(ObjMap* map, Value key)
 {
-  MapEntry* entry;
-  if (!findEntry(map->entries.get(), map->capacity, key, &entry)) return NULL_VAL;
+  uint32_t slot = 0;
+  const uint32_t index = findEntry(map, key, &slot);
+  if (index == ObjMap::NO_ENTRY) return NULL_VAL;
 
-  // Remove the entry from the map. Set this value to true, which marks it as a
-  // deleted slot. When searching for a key, we will stop on empty slots, but
-  // continue past deleted slots.
-  Value value = entry->value;
-  entry->key = UNDEFINED_VAL;
-  entry->value = TRUE_VAL;
-
-  Root valueRoot(vm, value);
-
+  const Value value = map->entries[index].value;
+  map->entries[index] = {UNDEFINED_VAL, NULL_VAL};
   map->count--;
 
   if (map->count == 0)
   {
-    // Removed the last item, so free the array.
+    // Removed the last item, so free the arrays.
     wrenMapClear(map);
+    return value;
   }
-  else if (map->capacity > MIN_CAPACITY &&
-           map->count < map->capacity / GROW_FACTOR * MAP_LOAD_PERCENT / 100)
-  {
-    uint32_t capacity = map->capacity / GROW_FACTOR;
-    if (capacity < MIN_CAPACITY) capacity = MIN_CAPACITY;
 
-    // The map is getting empty, so shrink the entry array back down.
-    // TODO: Should we do this less aggressively than we grow?
-    resizeMap(vm, map, capacity);
-  }
+  // A map that is emptied from its beginning, as a queue is, would otherwise be
+  // slower and slower to iterate over.
+  while (map->entries[map->first].key.isUndefined()) map->first++;
 
   return value;
 }
@@ -989,7 +945,7 @@ static void blacken(WrenVM* vm, ObjList* list)
 static void blacken(WrenVM* vm, ObjMap* map)
 {
   // Mark the entries.
-  for (uint32_t i = 0; i < map->capacity; i++)
+  for (uint32_t i = map->first; i < map->used; i++)
   {
     const MapEntry& entry = map->entries[i];
     if (entry.key.isUndefined()) continue;
@@ -1000,7 +956,8 @@ static void blacken(WrenVM* vm, ObjMap* map)
 
   // Keep track of how much memory is still in use.
   vm->bytesAllocated += sizeof(ObjMap);
-  vm->bytesAllocated += sizeof(MapEntry) * map->capacity;
+  vm->bytesAllocated += sizeof(MapEntry) * map->room;
+  vm->bytesAllocated += sizeof(uint32_t) * map->numSlots;
 }
 
 static void blacken(WrenVM* vm, ObjModule* module)

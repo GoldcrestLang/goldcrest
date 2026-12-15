@@ -1,8 +1,7 @@
 var a = {"one": 1, "two": 2, "three": 3, "four": 4}.values
 
 // The precise numeric values aren't defined since they are indexes into the
-// entry table and the hashing process isn't specified. So we just validate
-// what we can assume about them.
+// entry table. So we just validate what we can assume about them.
 
 System.print(a.iterate(null) is Num) // expect: true
 System.print(a.iterate(null) >= 0) // expect: true
@@ -13,8 +12,6 @@ System.print(a.iterate(1) is Num) // expect: true
 System.print(a.iterate(1) > 0) // expect: true
 System.print(a.iterate(2) is Num) // expect: true
 System.print(a.iterate(2) > 0) // expect: true
-System.print(a.iterate(3) is Num) // expect: true
-System.print(a.iterate(3) > 0) // expect: true
 
 var previous = -1
 var iterator = a.iterate(null)

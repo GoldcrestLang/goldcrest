@@ -509,24 +509,22 @@ static bool map_iterate(WrenVM* vm, Value* args)
   if (map->count == 0) return result(args, FALSE_VAL);
 
   // If we're starting the iteration, start at the first used entry.
-  uint32_t index = 0;
+  uint32_t index = map->first;
 
   // Otherwise, start one past the last entry we stopped at.
   if (!args[1].isNull())
   {
     if (!validateInt(vm, args[1], "Iterator")) return false;
 
-    if (args[1].asNum() < 0) return result(args, FALSE_VAL);
-    index = static_cast<uint32_t>(args[1].asNum());
-
-    if (index >= map->capacity) return result(args, FALSE_VAL);
+    const double previous = args[1].asNum();
+    if (previous < 0 || previous >= map->used) return result(args, FALSE_VAL);
 
     // Advance the iterator.
-    index++;
+    index = static_cast<uint32_t>(previous) + 1;
   }
 
-  // Find a used entry, if any.
-  for (; index < map->capacity; index++)
+  // Find an entry that was not removed, if any.
+  for (; index < map->used; index++)
   {
     if (!map->entries[index].key.isUndefined()) return result(args, index);
   }
@@ -539,13 +537,13 @@ static bool map_remove(WrenVM* vm, Value* args)
 {
   if (!validateKey(vm, args[1])) return false;
 
-  return result(args, wrenMapRemoveKey(vm, args[0].as<ObjMap>(), args[1]));
+  return result(args, wrenMapRemoveKey(args[0].as<ObjMap>(), args[1]));
 }
 
 static bool map_keyIteratorValue(WrenVM* vm, Value* args)
 {
   ObjMap* map = args[0].as<ObjMap>();
-  uint32_t index = validateIndex(vm, args[1], map->capacity, "Iterator");
+  uint32_t index = validateIndex(vm, args[1], map->used, "Iterator");
   if (index == UINT32_MAX) return false;
 
   const MapEntry& entry = map->entries[index];
@@ -560,7 +558,7 @@ static bool map_keyIteratorValue(WrenVM* vm, Value* args)
 static bool map_valueIteratorValue(WrenVM* vm, Value* args)
 {
   ObjMap* map = args[0].as<ObjMap>();
-  uint32_t index = validateIndex(vm, args[1], map->capacity, "Iterator");
+  uint32_t index = validateIndex(vm, args[1], map->used, "Iterator");
   if (index == UINT32_MAX) return false;
 
   const MapEntry& entry = map->entries[index];

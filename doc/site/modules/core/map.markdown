@@ -27,8 +27,7 @@ The number of entries in the map.
 ### **keys**
 
 A [Sequence](sequence.html) that can be used to iterate over the keys in the
-map. Note that iteration order is undefined. All keys will be iterated over,
-but may be in any order, and may even change between invocations of Wren.
+map, in the order they were added.
 
 ### **remove**(key)
 
@@ -39,8 +38,7 @@ If the key was not present, returns `null`.
 ### **values**
 
 A [Sequence](sequence.html) that can be used to iterate over the values in the
-map. Note that iteration order is undefined. All values will be iterated over,
-but may be in any order, and may even change between invocations of Wren.
+map, in the order their keys were added.
 
 If multiple keys are associated with the same value, the value will appear
 multiple times in the sequence.
@@ -59,7 +57,7 @@ System.print(map["pete"])  //> null
 ### **[**key**]=**(value) operator
 
 Associates `value` with `key` in the map. If `key` was already in the map, this
-replaces the previous association.
+replaces the previous association, and the key keeps its place in the order.
 
 It is a runtime error if the key is not a [Bool](bool.html),
 [Class](class.html), [Null](null.html), [Num](num.html), [Range](range.html),
@@ -82,4 +80,4 @@ for (entry in map) {
 }
 </pre>
 
-All map entries will be iterated over, but may be in any order, and may even change between invocations of Wren.
+The entries come in the order their keys were added. Keys may be removed, and values changed, while iterating.

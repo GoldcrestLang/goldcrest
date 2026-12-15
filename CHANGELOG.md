@@ -50,6 +50,12 @@ up its memory by recursing.
 - **Breaking:** the VM and its API are C++26, in one header: include `wren.hpp`,
   without `extern "C"`, where it was `wren.h`. The functions in it are the same. A
   program in C can no longer link to the VM.
+- A map is iterated over in the order its keys were added, and so are its `keys`,
+  its `values` and the attributes of a class. The order used to be arbitrary. A
+  new value leaves the key in its place, a key removed and added again is the
+  last one.
+- Removing keys from a map while iterating over it skips no entry and repeats
+  none.
 - Recursion without an end is the runtime error "Stack overflow.", at 65536
   calls in one fiber, where it used to take all the memory there is.
 - The stack trace of an error is cut to 20 calls from each end when it has more

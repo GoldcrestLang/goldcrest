@@ -245,7 +245,7 @@ Hint wrenVariableHint(WrenVM* vm, ObjModule* module, std::string_view name,
 {
   // A class that another module has.
   const ObjMap* modules = vm->modules;
-  for (uint32_t i = 0; i < modules->capacity; i++)
+  for (uint32_t i = 0; i < modules->used; i++)
   {
     const MapEntry& entry = modules->entries[i];
     if (entry.key.isUndefined()) continue;

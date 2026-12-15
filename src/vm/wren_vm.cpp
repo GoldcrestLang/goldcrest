@@ -1891,7 +1891,7 @@ void wrenRemoveMapValue(WrenVM* vm, int mapSlot, int keySlot,
   }
 
   ObjMap* map = vm->apiStack[mapSlot].as<ObjMap>();
-  Value removed = wrenMapRemoveKey(vm, map, key);
+  Value removed = wrenMapRemoveKey(map, key);
   setSlot(vm, removedValueSlot, removed);
 }
 

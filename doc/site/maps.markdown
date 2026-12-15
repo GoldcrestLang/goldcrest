@@ -126,9 +126,13 @@ the keys in the map, and the `values` method returns one that iterates over the 
 [sequence]: modules/core/sequence.html
 [iterates]: control-flow.html#the-iterator-protocol
 
-Regardless of how you iterate, the *order* that things are iterated in 
-isn't defined. Wren makes no promises about what order keys and values are 
-iterated. All it promises is that every entry will appear exactly once.
+Regardless of how you iterate, things come in the order their keys were added to
+the map. Giving a key a new value leaves it in its place. A key that is removed
+and added again goes to the end.
+
+You can remove keys and change values while you iterate: no other entry is
+skipped or repeated. Don't add new keys, though: the iteration may then miss
+entries.
 
 **Iterating with for(entry in map)**   
 When you iterate a map with `for`, you'll be handed an _entry_, which contains

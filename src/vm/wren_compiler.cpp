@@ -4069,7 +4069,7 @@ static void emitAttributes(Compiler* compiler, ObjMap* attributes)
 
   // The attributes are stored as group = { key:[value, value, ...] }
   // so our first level is the group map
-  for(uint32_t groupIdx = 0; groupIdx < attributes->capacity; groupIdx++)
+  for(uint32_t groupIdx = 0; groupIdx < attributes->used; groupIdx++)
   {
     const MapEntry& groupEntry = attributes->entries[groupIdx];
     if(groupEntry.key.isUndefined()) continue;
@@ -4081,7 +4081,7 @@ static void emitAttributes(Compiler* compiler, ObjMap* attributes)
     callMethod(compiler, 0, "new()");
 
     ObjMap* groupItems = groupEntry.value.as<ObjMap>();
-    for(uint32_t itemIdx = 0; itemIdx < groupItems->capacity; itemIdx++)
+    for(uint32_t itemIdx = 0; itemIdx < groupItems->used; itemIdx++)
     {
       const MapEntry& itemEntry = groupItems->entries[itemIdx];
       if(itemEntry.key.isUndefined()) continue;
@@ -4115,7 +4115,7 @@ static void emitAttributeMethods(Compiler* compiler, ObjMap* attributes)
   loadCoreVariable(compiler, "Map");
   callMethod(compiler, 0, "new()");
 
-  for(uint32_t methodIdx = 0; methodIdx < attributes->capacity; methodIdx++)
+  for(uint32_t methodIdx = 0; methodIdx < attributes->used; methodIdx++)
   {
     const MapEntry& methodEntry = attributes->entries[methodIdx];
     if(methodEntry.key.isUndefined()) continue;
@@ -4155,7 +4155,7 @@ static void copyAttributes(Compiler* compiler, ObjMap* into)
 
   // Note we copy the actual values as is since we'll take ownership
   // and clear the original map
-  for(uint32_t attrIdx = 0; attrIdx < compiler->attributes->capacity; attrIdx++)
+  for(uint32_t attrIdx = 0; attrIdx < compiler->attributes->used; attrIdx++)
   {
     const MapEntry& attrEntry = compiler->attributes->entries[attrIdx];
     if(attrEntry.key.isUndefined()) continue;

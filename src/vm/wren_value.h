@@ -680,46 +680,60 @@ struct ObjList : Obj
 
 struct MapEntry
 {
-  // The entry's key, or UNDEFINED_VAL if the entry is not in use.
+  // The entry's key, or UNDEFINED_VAL if the entry was removed.
   Value key;
 
-  // The value associated with the key. If the key is UNDEFINED_VAL, this will
-  // be false to indicate an open available entry or true to indicate a
-  // tombstone -- an entry that was previously in use but was then deleted.
+  // The value associated with the key.
   Value value;
 };
 
-// A hash table mapping keys to values.
+// A hash table mapping keys to values, in the order the keys were added.
 //
-// We use something very simple: open addressing with linear probing. The hash
-// table is an array of entries. Each entry is a key-value pair. If the key is
-// the special UNDEFINED_VAL, it indicates no value is currently in that slot.
-// Otherwise, it's a valid key, and the value is the value associated with it.
+// The entries are in an array one after another as they came. The hash table
+// has the place of each in that array. It is as simple as they get: open
+// addressing with linear probing, and an empty slot is NO_ENTRY. A small map has
+// no hash table: its few entries are compared one by one.
 //
-// When entries are added, the array is dynamically scaled by GROW_FACTOR to
-// keep the number of filled slots under MAP_LOAD_PERCENT. Likewise, if the map
-// gets empty enough, it will be resized to a smaller array. When this happens,
-// all existing entries are rehashed and re-added to the new array.
+// A removed entry stays where it is, with UNDEFINED_VAL for a key, and so does
+// its slot: a probe goes on past it, because the desired key may be found after
+// it if the key that was removed was part of a prior collision. Nothing moves
+// when a key is removed or its value is changed, so a script may do either to a
+// map it is iterating over.
 //
-// When an entry is removed, its slot is replaced with a "tombstone". This is an
-// entry whose key is UNDEFINED_VAL and whose value is TRUE_VAL. When probing
-// for a key, we will continue past tombstones, because the desired key may be
-// found after them if the key that was removed was part of a prior collision.
-// When the array gets resized, all tombstones are discarded.
+// When a key is added and there is no room, both arrays are made anew, without
+// the removed entries, in the size that fits those left. That is also how a map
+// that lost most of its keys gets smaller.
 struct ObjMap : Obj
 {
   static constexpr ObjType TYPE = ObjType::Map;
 
-  // The number of entries allocated.
-  uint32_t capacity = 0;
+  // A slot that has no entry.
+  static constexpr uint32_t NO_ENTRY = UINT32_MAX;
 
-  // The number of entries in the map.
+  // The number of entries there is room for.
+  uint32_t room = 0;
+
+  // The number of slots in the hash table: a power of two, or zero when the map
+  // has none.
+  uint32_t numSlots = 0;
+
+  // The number of keys in the map.
   uint32_t count = 0;
 
-  // The array of [capacity] entries.
+  // The number of entries in use, the removed ones among them.
+  uint32_t used = 0;
+
+  // The entries before this one are all removed.
+  uint32_t first = 0;
+
+  // The entries: the first [used] of [room].
   VmArray<MapEntry> entries;
 
-  explicit ObjMap(WrenVM* vm) : Obj(TYPE), entries(nullptr, {vm}) {}
+  // The hash table: the indexes of the entries.
+  VmArray<uint32_t> slots;
+
+  explicit ObjMap(WrenVM* vm)
+    : Obj(TYPE), entries(nullptr, {vm}), slots(nullptr, {vm}) {}
 };
 
 struct ObjRange : Obj
@@ -820,7 +834,7 @@ void wrenMapClear(ObjMap* map);
 
 // Removes [key] from [map], if present. Returns the value for the key if found
 // or `NULL_VAL` otherwise.
-Value wrenMapRemoveKey(WrenVM* vm, ObjMap* map, Value key);
+Value wrenMapRemoveKey(ObjMap* map, Value key);
 
 // Creates a new module.
 ObjModule* wrenNewModule(WrenVM* vm, ObjString* name);
