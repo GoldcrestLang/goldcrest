@@ -603,7 +603,6 @@ struct Method
   {
     Primitive primitive;
     WrenForeignMethodFn foreign;
-    WrenFinalizerFn finalizer;
     ObjClosure* closure;
   } as = {};
 
@@ -612,8 +611,6 @@ struct Method
     : type(type), as{.primitive = primitive} {}
   explicit Method(WrenForeignMethodFn foreign)
     : type(MethodType::Foreign), as{.foreign = foreign} {}
-  explicit Method(WrenFinalizerFn finalizer)
-    : type(MethodType::Foreign), as{.finalizer = finalizer} {}
   explicit Method(ObjClosure* closure)
     : type(MethodType::Block), as{.closure = closure} {}
 };
@@ -642,6 +639,10 @@ struct ObjClass : Obj
 
   // The name of the class.
   ObjString* name;
+
+  // For a foreign class, what makes and finalizes its objects. Either may be
+  // missing.
+  WrenForeignClassMethods foreign = {};
 
   // The ClassAttribute for the class, if any
   Value attributes = NULL_VAL;
@@ -751,6 +752,24 @@ struct ObjRange : Obj
 
   ObjRange(double from, double to, bool isInclusive)
     : Obj(TYPE), from(from), to(to), isInclusive(isInclusive) {}
+
+  // The first number of the range and the one after [iterator], which are its
+  // iterators too, or false when there is none.
+  Value iterate() const
+  {
+    if (from == to && !isInclusive) return FALSE_VAL;
+    return Value(from);
+  }
+  Value iterate(double iterator) const
+  {
+    if (from == to && !isInclusive) return FALSE_VAL;
+
+    // Iterate towards [to] from [from].
+    const double next = from < to ? iterator + 1 : iterator - 1;
+    const bool isPast = from < to ? next > to : next < to;
+    if (isPast || (!isInclusive && next == to)) return FALSE_VAL;
+    return Value(next);
+  }
 };
 
 // Creates a new "raw" class. It has no metaclass or superclass whatsoever.
@@ -805,6 +824,19 @@ Value wrenNewInstance(WrenVM* vm, ObjClass* classObj);
 // Creates a new list with [numElements] elements (which are left
 // uninitialized.)
 ObjList* wrenNewList(WrenVM* vm, uint32_t numElements);
+
+// [index] as an index in a list of [count] elements, or -1 if it is not an integer
+// from 0 up to that.
+inline int wrenListIndex(Value index, int count)
+{
+  if (!index.isNum()) return -1;
+
+  const double number = index.asNum();
+  if (!(number >= 0 && number < count)) return -1;
+
+  const int integer = static_cast<int>(number);
+  return integer == number ? integer : -1;
+}
 
 // Inserts [value] in [list] at [index], shifting down the other elements.
 void wrenListInsert(WrenVM* vm, ObjList* list, Value value, uint32_t index);

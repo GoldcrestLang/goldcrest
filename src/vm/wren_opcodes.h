@@ -100,6 +100,22 @@ OPCODE(CALL_14, -14)
 OPCODE(CALL_15, -15)
 OPCODE(CALL_16, -16)
 
+// Invoke the method with symbol [arg] and one argument, as CALL_1 does. What the
+// method does for the built-in types is done right here: see DIRECT_METHODS.
+OPCODE(ADD, -1)
+OPCODE(SUBTRACT, -1)
+OPCODE(MULTIPLY, -1)
+OPCODE(DIVIDE, -1)
+OPCODE(LESS, -1)
+OPCODE(GREATER, -1)
+OPCODE(LESS_EQUAL, -1)
+OPCODE(GREATER_EQUAL, -1)
+OPCODE(EQUAL, -1)
+OPCODE(NOT_EQUAL, -1)
+OPCODE(SUBSCRIPT, -1)
+OPCODE(ITERATE, -1)
+OPCODE(ITERATOR_VALUE, -1)
+
 // Invoke a superclass method with symbol [arg]. The number indicates the
 // number of arguments (not including the receiver).
 OPCODE(SUPER_0, 0)

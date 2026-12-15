@@ -15,6 +15,19 @@ enum Code : uint8_t
   #undef OPCODE
 };
 
+// The methods that have an instruction of their own, in the order of those from
+// CODE_ADD on. They are the first symbols in the method table.
+//
+// Such an instruction does at once what the method does for numbers, lists and
+// ranges. That is safe, because a script cannot change those classes or inherit
+// from them. For anything else, and to report an error, it calls the method.
+inline constexpr std::string_view DIRECT_METHODS[] = {
+  "+(_)", "-(_)", "*(_)", "/(_)", "<(_)", ">(_)", "<=(_)", ">=(_)",
+  "==(_)", "!=(_)", "[_]", "iterate(_)", "iteratorValue(_)"
+};
+
+static_assert(std::size(DIRECT_METHODS) == CODE_ITERATOR_VALUE - CODE_ADD + 1);
+
 // A handle to a value, basically just a linked list of extra GC roots.
 //
 // Note that even non-heap-allocated values can be stored here.
@@ -153,9 +166,6 @@ struct WrenVM
 // - To free memory, [memory] will be the memory to free and [newSize] and
 //   [oldSize] will be zero. It should return nullptr.
 void* wrenReallocate(WrenVM* vm, void* memory, size_t oldSize, size_t newSize);
-
-// Invoke the finalizer for the foreign object referenced by [foreign].
-void wrenFinalizeForeign(WrenVM* vm, ObjForeign* foreign);
 
 // Creates a new [WrenHandle] for [value].
 WrenHandle* wrenMakeHandle(WrenVM* vm, Value value);

@@ -194,6 +194,26 @@ static int dumpInstruction(WrenVM* vm, ObjFn* fn, int i, int* lastLine)
       break;
     }
 
+    case CODE_ADD:
+    case CODE_SUBTRACT:
+    case CODE_MULTIPLY:
+    case CODE_DIVIDE:
+    case CODE_LESS:
+    case CODE_GREATER:
+    case CODE_LESS_EQUAL:
+    case CODE_GREATER_EQUAL:
+    case CODE_EQUAL:
+    case CODE_NOT_EQUAL:
+    case CODE_SUBSCRIPT:
+    case CODE_ITERATE:
+    case CODE_ITERATOR_VALUE:
+    {
+      int symbol = READ_SHORT();
+      printf("CALL_DIRECT      %5d '%s'\n", symbol,
+             vm->methodNames.data[symbol]->value);
+      break;
+    }
+
     case CODE_SUPER_0:
     case CODE_SUPER_1:
     case CODE_SUPER_2:

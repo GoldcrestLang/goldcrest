@@ -125,7 +125,6 @@ WrenForeignMethodFn wrenRandomBindForeignMethod(WrenVM* vm,
 {
   ASSERT(strcmp(className, "Random") == 0, "Should be in Random class.");
   
-  if (strcmp(signature, "<allocate>") == 0) return randomAllocate;
   if (strcmp(signature, "seed_()") == 0) return randomSeed0;
   if (strcmp(signature, "seed_(_)") == 0) return randomSeed1;
   

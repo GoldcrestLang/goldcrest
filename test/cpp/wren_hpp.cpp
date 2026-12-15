@@ -299,6 +299,15 @@ static void testBinding()
         "a method of a class that nothing is bound to");
   check(!vm.interpret("other", "class T {\n foreign static count\n}"),
         "nor in another module");
+
+  // A foreign class is only a name until something is constructed.
+  host.errors.clear();
+  check(vm.interpret("main", "foreign class V {\n construct new() {}\n}"),
+        "a foreign class that nothing is bound to");
+  check(!vm.interpret("main", "V.new()") && !host.errors.empty() &&
+            host.errors.front().contains(
+                "Could not find the allocator of foreign class 'V'."),
+        "has no instances");
 }
 
 static void testCalls()

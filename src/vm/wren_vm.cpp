@@ -70,6 +70,11 @@ WrenVM::WrenVM(const WrenConfiguration& config)
       nullptr, grayCapacity * sizeof(Obj*), config.userData));
   nextGC = config.initialHeapSize;
 
+  for (std::string_view method : DIRECT_METHODS)
+  {
+    wrenSymbolTableAdd(methodNames, method);
+  }
+
   modules = wrenNewMap(this);
   wrenInitializeCore(this);
 }
@@ -552,7 +557,7 @@ static Value validateSuperclass(WrenVM* vm, Value name, Value superclassValue,
 
 static void bindForeignClass(WrenVM* vm, ObjClass* classObj, ObjModule* module)
 {
-  WrenForeignClassMethods methods = {};
+  WrenForeignClassMethods& methods = classObj->foreign;
 
   // Check the optional built-in module first so the host can override it.
 
@@ -572,22 +577,6 @@ static void bindForeignClass(WrenVM* vm, ObjClass* classObj, ObjModule* module)
                                            classObj->name->value);
     }
 #endif
-  }
-
-  // Add the symbol even if there is no allocator so we can ensure that the
-  // symbol itself is always in the symbol table.
-  int symbol = vm->methodSymbol("<allocate>");
-  if (methods.allocate != nullptr)
-  {
-    wrenBindMethod(classObj, symbol, Method(methods.allocate));
-  }
-
-  // Add the symbol even if there is no finalizer so we can ensure that the
-  // symbol itself is always in the symbol table.
-  symbol = vm->methodSymbol("<finalize>");
-  if (methods.finalize != nullptr)
-  {
-    wrenBindMethod(classObj, symbol, Method(methods.finalize));
   }
 }
 
@@ -644,46 +633,24 @@ static void createForeign(WrenVM* vm, ObjFiber* fiber, Value* stack)
   ObjClass* classObj = stack[0].as<ObjClass>();
   ASSERT(classObj->numFields == -1, "Class must be a foreign class.");
 
-  // TODO: Don't look up every time.
-  int symbol = wrenSymbolTableFind(vm->methodNames, "<allocate>");
-  ASSERT(symbol != -1, "Should have defined <allocate> symbol.");
-
-  ASSERT(classObj->methods.count > symbol, "Class should have allocator.");
-  const Method& method = classObj->methods[symbol];
-  ASSERT(method.type == MethodType::Foreign, "Allocator should be foreign.");
+  if (classObj->foreign.allocate == nullptr)
+  {
+    fiber->error = wrenStringFormat(vm,
+        "Could not find the allocator of foreign class '{}'.", classObj->name);
+    return;
+  }
 
   // Pass the constructor arguments to the allocator as well.
   ASSERT(vm->apiStack == nullptr, "Cannot already be in foreign call.");
   vm->apiStack = stack;
   const int stackSize = fiber->stackSize();
 
-  method.as.foreign(vm);
+  classObj->foreign.allocate(vm);
 
   // The constructor is called next, with the arguments that are there: discard
   // the slots the allocator has added.
   fiber->stackTop = fiber->stack.get() + stackSize;
   vm->apiStack = nullptr;
-}
-
-void wrenFinalizeForeign(WrenVM* vm, ObjForeign* foreign)
-{
-  // TODO: Don't look up every time.
-  int symbol = wrenSymbolTableFind(vm->methodNames, "<finalize>");
-  ASSERT(symbol != -1, "Should have defined <finalize> symbol.");
-
-  // If there are no finalizers, don't finalize it.
-  if (symbol == -1) return;
-
-  // If the class doesn't have a finalizer, bail out.
-  ObjClass* classObj = foreign->classObj;
-  if (symbol >= classObj->methods.count) return;
-
-  const Method& method = classObj->methods[symbol];
-  if (method.type == MethodType::None) return;
-
-  ASSERT(method.type == MethodType::Foreign, "Finalizer should be foreign.");
-
-  method.as.finalizer(foreign->data);
 }
 
 // Let the host resolve an imported module name if it wants to.
@@ -837,21 +804,37 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
   // a call frame has been pushed or popped gives a large speed boost.
   CallFrame* frame;
   Value* stackStart;
+  Value* stackTop;
   uint8_t* ip;
   ObjFn* fn;
 
   // These macros are designed to only be invoked within this function.
-  #define PUSH(value)  (*fiber->stackTop++ = value)
-  #define POP()        (*(--fiber->stackTop))
-  #define DROP()       (fiber->stackTop--)
-  #define PEEK()       (*(fiber->stackTop - 1))
-  #define PEEK2()      (*(fiber->stackTop - 2))
+  #define PUSH(value)  (*stackTop++ = value)
+  #define POP()        (*(--stackTop))
+  #define DROP()       (stackTop--)
+  #define PEEK()       (*(stackTop - 1))
+  #define PEEK2()      (*(stackTop - 2))
   #define READ_BYTE()  (*ip++)
   #define READ_SHORT() (ip += 2, static_cast<uint16_t>((ip[-2] << 8) | ip[-1]))
 
-  // Use this before a CallFrame is pushed to store the local variables back
-  // into the current one.
-  #define STORE_FRAME() frame->ip = ip
+  // Use this to store the local variables back into the fiber and its current
+  // CallFrame: before another one is pushed, and before anything that may
+  // allocate memory, for the garbage collector to find what is on the stack, or
+  // fail, for the stack trace.
+  #define STORE_FRAME()                                                        \
+      do                                                                       \
+      {                                                                        \
+        frame->ip = ip;                                                        \
+        fiber->stackTop = stackTop;                                            \
+      } while (false)
+
+  // Use this after something that may have moved the stack, or the top of it.
+  #define LOAD_STACK()                                                         \
+      do                                                                       \
+      {                                                                        \
+        stackStart = frame->stackStart;                                        \
+        stackTop = fiber->stackTop;                                            \
+      } while (false)
 
   // Use this after a CallFrame has been pushed or popped to refresh the local
   // variables.
@@ -859,18 +842,17 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
       do                                                                       \
       {                                                                        \
         frame = &fiber->topFrame();                                            \
-        stackStart = frame->stackStart;                                        \
+        LOAD_STACK();                                                          \
         ip = frame->ip;                                                        \
         fn = frame->closure->fn;                                               \
       } while (false)
 
-  // Terminates the current fiber with error string [error]. If another calling
-  // fiber is willing to catch the error, transfers control to it, otherwise
-  // exits the interpreter.
+  // Terminates the current fiber, which has its error set and its frame stored.
+  // If another calling fiber is willing to catch the error, transfers control to
+  // it, otherwise exits the interpreter.
   #define RUNTIME_ERROR()                                                      \
       do                                                                       \
       {                                                                        \
-        STORE_FRAME();                                                         \
         runtimeError(vm);                                                      \
         if (vm->fiber == nullptr) return WREN_RESULT_RUNTIME_ERROR;            \
         fiber = vm->fiber;                                                     \
@@ -883,6 +865,7 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
     #define DEBUG_TRACE_INSTRUCTIONS()                                         \
         do                                                                     \
         {                                                                      \
+          STORE_FRAME();                                                       \
           wrenDumpStack(fiber);                                                \
           wrenDumpInstruction(vm, fn, (int)(ip - fn->code.data));              \
         } while (false)
@@ -944,7 +927,7 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
 
     CASE_CODE(COPY):
     {
-      Value value = fiber->stackTop[-1 - READ_BYTE()];
+      Value value = stackTop[-1 - READ_BYTE()];
       PUSH(value);
       DISPATCH();
     }
@@ -1012,7 +995,14 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
       symbol = READ_SHORT();
 
       // The receiver is the first argument.
-      args = fiber->stackTop - numArgs;
+      args = stackTop - numArgs;
+      classObj = wrenGetClassInline(vm, args[0]);
+      goto completeCall;
+
+    callOne:
+      numArgs = 2;
+      symbol = READ_SHORT();
+      args = stackTop - numArgs;
       classObj = wrenGetClassInline(vm, args[0]);
       goto completeCall;
 
@@ -1038,7 +1028,7 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
       symbol = READ_SHORT();
 
       // The receiver is the first argument.
-      args = fiber->stackTop - numArgs;
+      args = stackTop - numArgs;
 
       // The superclass is stored in a constant.
       classObj = fn->constants[READ_SHORT()].as<ObjClass>();
@@ -1049,6 +1039,7 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
       if (symbol >= classObj->methods.count ||
           (method = &classObj->methods[symbol])->type == MethodType::None)
       {
+        STORE_FRAME();
         methodNotFound(vm, classObj, args[0], symbol);
         RUNTIME_ERROR();
       }
@@ -1056,14 +1047,16 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
       switch (method->type)
       {
         case MethodType::Primitive:
+          fiber->stackTop = stackTop;
           if (method->as.primitive(vm, args))
           {
             // The result is now in the first arg slot. Discard the other
             // stack slots.
-            fiber->stackTop -= numArgs - 1;
+            stackTop = args + 1;
           } else {
-            // An error, fiber switch, or call frame change occurred.
-            STORE_FRAME();
+            // An error, fiber switch, or call frame change occurred. The
+            // primitive has left the stack as it should be.
+            frame->ip = ip;
 
             // If we don't have a fiber to switch to, stop interpreting.
             fiber = vm->fiber;
@@ -1074,29 +1067,28 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
           break;
 
         case MethodType::FunctionCall:
+          STORE_FRAME();
           if (!checkArity(vm, args[0], numArgs) || !checkCall(vm, fiber)) {
             RUNTIME_ERROR();
             break;
           }
 
-          STORE_FRAME();
           method->as.primitive(vm, args);
           LOAD_FRAME();
           break;
 
         case MethodType::Foreign:
-          // For wrenGetFrame().
           STORE_FRAME();
           callForeign(vm, fiber, method->as.foreign, numArgs);
           if (fiber->hasError()) RUNTIME_ERROR();
 
           // The stack has moved if the method needed more slots than it had.
-          stackStart = frame->stackStart;
+          LOAD_STACK();
           break;
 
         case MethodType::Block:
-          if (!checkCall(vm, fiber)) RUNTIME_ERROR();
           STORE_FRAME();
+          if (!checkCall(vm, fiber)) RUNTIME_ERROR();
           wrenCallFunction(vm, fiber, method->as.closure, numArgs);
           LOAD_FRAME();
           break;
@@ -1105,6 +1097,105 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
           UNREACHABLE();
           break;
       }
+      DISPATCH();
+    }
+
+    // The methods with an instruction of their own: see DIRECT_METHODS. Each
+    // leaves what it is not for to the method itself.
+    #define NUMBER_INFIX(name, expression)                                     \
+        CASE_CODE(name):                                                       \
+        {                                                                      \
+          if (!PEEK2().isNum() || !PEEK().isNum()) goto callOne;               \
+          const double b = POP().asNum();                                      \
+          const double a = PEEK().asNum();                                     \
+          PEEK() = Value(expression);                                          \
+          ip += 2;                                                             \
+          DISPATCH();                                                          \
+        }
+
+    NUMBER_INFIX(ADD, a + b)
+    NUMBER_INFIX(SUBTRACT, a - b)
+    NUMBER_INFIX(MULTIPLY, a * b)
+    NUMBER_INFIX(DIVIDE, a / b)
+    NUMBER_INFIX(LESS, a < b)
+    NUMBER_INFIX(GREATER, a > b)
+    NUMBER_INFIX(LESS_EQUAL, a <= b)
+    NUMBER_INFIX(GREATER_EQUAL, a >= b)
+
+    #undef NUMBER_INFIX
+
+    CASE_CODE(EQUAL):
+    CASE_CODE(NOT_EQUAL):
+    {
+      const Value a = PEEK2();
+      const Value b = PEEK();
+
+      bool isEqual;
+      if (a.isNum() && b.isNum()) isEqual = a.asNum() == b.asNum();
+      else if (a.isNull() || a.isBool()) isEqual = a.isSame(b);
+      else if (a.is<ObjString>()) isEqual = wrenValuesEqual(a, b);
+      else goto callOne;
+
+      DROP();
+      PEEK() = Value(isEqual == (instruction == CODE_EQUAL));
+      ip += 2;
+      DISPATCH();
+    }
+
+    CASE_CODE(ITERATE):
+    {
+      const Value sequence = PEEK2();
+      const Value iterator = PEEK();
+
+      Value next;
+      if (sequence.is<ObjRange>())
+      {
+        const ObjRange* range = sequence.as<ObjRange>();
+        if (iterator.isNum()) next = range->iterate(iterator.asNum());
+        else if (iterator.isNull()) next = range->iterate();
+        else goto callOne;
+      }
+      else if (sequence.is<ObjList>())
+      {
+        const int count = sequence.as<ObjList>()->elements.count;
+        if (iterator.isNull()) next = count > 0 ? Value(0.0) : FALSE_VAL;
+        else if (const int index = wrenListIndex(iterator, count); index != -1)
+        {
+          next = index + 1 < count ? Value(index + 1.0) : FALSE_VAL;
+        }
+        else goto callOne;
+      }
+      else goto callOne;
+
+      DROP();
+      PEEK() = next;
+      ip += 2;
+      DISPATCH();
+    }
+
+    CASE_CODE(ITERATOR_VALUE):
+      if (PEEK2().is<ObjRange>())
+      {
+        // The iterator is the value.
+        const Value value = POP();
+        PEEK() = value;
+        ip += 2;
+        DISPATCH();
+      }
+      goto listElement;
+
+    CASE_CODE(SUBSCRIPT):
+    listElement:
+    {
+      if (!PEEK2().is<ObjList>()) goto callOne;
+
+      const ObjList* list = PEEK2().as<ObjList>();
+      const int index = wrenListIndex(PEEK(), list->elements.count);
+      if (index == -1) goto callOne;
+
+      DROP();
+      PEEK() = list->elements[index];
+      ip += 2;
       DISPATCH();
     }
 
@@ -1174,7 +1265,11 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
     {
       // Jump back to the top of the loop.
       uint16_t offset = READ_SHORT();
-      if (--vm->interruptCountdown <= 0 && !checkInterrupt(vm)) RUNTIME_ERROR();
+      if (--vm->interruptCountdown <= 0)
+      {
+        STORE_FRAME();
+        if (!checkInterrupt(vm)) RUNTIME_ERROR();
+      }
       ip -= offset;
       DISPATCH();
     }
@@ -1226,7 +1321,7 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
 
     CASE_CODE(CLOSE_UPVALUE):
       // Close the upvalue for the local if we have one.
-      closeUpvalues(fiber, fiber->stackTop - 1);
+      closeUpvalues(fiber, stackTop - 1);
       DROP();
       DISPATCH();
 
@@ -1267,7 +1362,7 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
 
         // Discard the stack slots for the call frame (leaving one slot for the
         // result).
-        fiber->stackTop = frame->stackStart + 1;
+        fiber->stackTop = stackStart + 1;
       }
 
       LOAD_FRAME();
@@ -1276,6 +1371,7 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
 
     CASE_CODE(CONSTRUCT):
       ASSERT(stackStart[0].is<ObjClass>(), "'this' should be a class.");
+      STORE_FRAME();
       stackStart[0] = wrenNewInstance(vm, stackStart[0].as<ObjClass>());
       DISPATCH();
 
@@ -1286,7 +1382,7 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
       if (fiber->hasError()) RUNTIME_ERROR();
 
       // The stack has moved if the allocator needed more slots than it had.
-      stackStart = frame->stackStart;
+      LOAD_STACK();
       DISPATCH();
 
     CASE_CODE(CLOSURE):
@@ -1294,8 +1390,10 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
       // Create the closure and push it on the stack before creating upvalues
       // so that it doesn't get collected.
       ObjFn* function = fn->constants[READ_SHORT()].as<ObjFn>();
+      STORE_FRAME();
       ObjClosure* closure = wrenNewClosure(vm, function);
       PUSH(Value(closure));
+      STORE_FRAME();
 
       // Capture upvalues, if any.
       for (int i = 0; i < function->numUpvalues; i++)
@@ -1306,7 +1404,7 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
         {
           // Make an new upvalue to close over the parent's local variable.
           closure->upvalues[i] = captureUpvalue(vm, fiber,
-                                                frame->stackStart + index);
+                                                stackStart + index);
         }
         else
         {
@@ -1319,22 +1417,28 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
 
     CASE_CODE(END_CLASS):
     {
+      STORE_FRAME();
       endClass(vm);
-      if (fiber->hasError()) RUNTIME_ERROR();
+      LOAD_STACK();
       DISPATCH();
     }
 
     CASE_CODE(CLASS):
     {
-      createClass(vm, READ_BYTE(), nullptr);
+      int numFields = READ_BYTE();
+      STORE_FRAME();
+      createClass(vm, numFields, nullptr);
       if (fiber->hasError()) RUNTIME_ERROR();
+      LOAD_STACK();
       DISPATCH();
     }
 
     CASE_CODE(FOREIGN_CLASS):
     {
+      STORE_FRAME();
       createClass(vm, -1, fn->module);
       if (fiber->hasError()) RUNTIME_ERROR();
+      LOAD_STACK();
       DISPATCH();
     }
 
@@ -1344,6 +1448,7 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
       uint16_t symbol = READ_SHORT();
       ObjClass* classObj = PEEK().as<ObjClass>();
       Value method = PEEK2();
+      STORE_FRAME();
       bindMethod(vm, instruction, symbol, fn->module, classObj, method);
       if (fiber->hasError()) RUNTIME_ERROR();
       DROP();
@@ -1364,7 +1469,9 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
       // value. It will be popped after this fiber is resumed. Store the
       // imported module's closure in the slot in case a GC happens when
       // invoking the closure.
-      PUSH(importModule(vm, fn->constants[READ_SHORT()]));
+      Value name = fn->constants[READ_SHORT()];
+      STORE_FRAME();
+      PUSH(importModule(vm, name));
       if (fiber->hasError()) RUNTIME_ERROR();
 
       // If we get a closure, call it to execute the module body.
@@ -1389,6 +1496,7 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
     {
       Value variable = fn->constants[READ_SHORT()];
       ASSERT(vm->lastModule != nullptr, "Should have already imported module.");
+      STORE_FRAME();
       Value result = getModuleVariable(vm, vm->lastModule, variable);
       if (fiber->hasError()) RUNTIME_ERROR();
 

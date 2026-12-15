@@ -65,6 +65,10 @@ up its memory by recursing.
   a string, `contains()` of a list and of a map's keys, and `count` and
   `contains()` of a range. Searching a string for a single character is faster
   too, and so is compiling a program with many names.
+- Arithmetic, comparisons, subscripts and `for` loops on numbers, strings, lists
+  and ranges no longer go through a method call, and every other call does a
+  little less: scripts that mostly calculate take about two thirds of the time,
+  others nine tenths. They behave as before.
 - Recursion without an end is the runtime error "Stack overflow.", at 65536
   calls in one fiber, where it used to take all the memory there is.
 - The stack trace of an error is cut to 20 calls from each end when it has more
@@ -83,6 +87,8 @@ up its memory by recursing.
   room for left its caller reading the old, freed stack.
 - An allocator that used more slots than it had arguments broke the call of the
   constructor: "Null does not implement 'init new()'."
+- Constructing an object of a foreign class whose host gave no allocator is a
+  runtime error; it crashed.
 - A closure that outlives its fiber read freed memory: when the fiber was never
   resumed, or aborted, and then collected, the variables the closure shares with
   it turned into whatever came next. The closure now keeps the fiber.

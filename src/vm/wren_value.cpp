@@ -1065,7 +1065,9 @@ void wrenFreeObj(WrenVM* vm, Obj* obj)
 
   if (obj->type == ObjType::Foreign)
   {
-    wrenFinalizeForeign(vm, static_cast<ObjForeign*>(obj));
+    ObjForeign* foreign = static_cast<ObjForeign*>(obj);
+    const WrenFinalizerFn finalize = foreign->classObj->foreign.finalize;
+    if (finalize != nullptr) finalize(foreign->data);
   }
 
   visit(obj, [](auto* object) { std::destroy_at(object); });

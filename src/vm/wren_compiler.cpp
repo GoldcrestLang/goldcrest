@@ -2010,6 +2010,16 @@ static void finishArgumentList(Compiler* compiler, Signature* signature)
   ignoreNewlines(compiler);
 }
 
+// Emits the call of the method [symbol] with [numArgs].
+static void emitCall(Compiler* compiler, int numArgs, int symbol)
+{
+  // Some methods have an instruction of their own.
+  const bool isDirect = symbol < static_cast<int>(std::size(DIRECT_METHODS));
+  emitShortArg(compiler,
+               static_cast<Code>(isDirect ? CODE_ADD + symbol
+                                          : CODE_CALL_0 + numArgs), symbol);
+}
+
 // Compiles a method call with [signature] using [instruction].
 static void callSignature(Compiler* compiler, Code instruction,
                           const Signature& signature)
@@ -2019,10 +2029,15 @@ static void callSignature(Compiler* compiler, Code instruction,
   // An error has been reported already if there are too many arguments, but
   // there has to be an instruction.
   int numArgs = std::min(signature.arity, MAX_PARAMETERS);
-  emitShortArg(compiler, static_cast<Code>(instruction + numArgs), symbol);
 
-  if (instruction == CODE_SUPER_0)
+  if (instruction == CODE_CALL_0)
   {
+    emitCall(compiler, numArgs, symbol);
+  }
+  else
+  {
+    emitShortArg(compiler, static_cast<Code>(instruction + numArgs), symbol);
+
     // Super calls need to be statically bound to the class's superclass. This
     // ensures we call the right method even when a method containing a super
     // call is inherited by another subclass.
@@ -2038,8 +2053,7 @@ static void callSignature(Compiler* compiler, Code instruction,
 // Compiles a method call with [numArgs] for a method with [name].
 static void callMethod(Compiler* compiler, int numArgs, std::string_view name)
 {
-  emitShortArg(compiler, static_cast<Code>(CODE_CALL_0 + numArgs),
-               methodSymbol(compiler, name));
+  emitCall(compiler, numArgs, methodSymbol(compiler, name));
 }
 
 // Compiles an (optional) argument list for a method call with [methodSignature]
@@ -3026,6 +3040,19 @@ static int getByteCountForArguments(const uint8_t* bytecode,
     case CODE_CALL_14:
     case CODE_CALL_15:
     case CODE_CALL_16:
+    case CODE_ADD:
+    case CODE_SUBTRACT:
+    case CODE_MULTIPLY:
+    case CODE_DIVIDE:
+    case CODE_LESS:
+    case CODE_GREATER:
+    case CODE_LESS_EQUAL:
+    case CODE_GREATER_EQUAL:
+    case CODE_EQUAL:
+    case CODE_NOT_EQUAL:
+    case CODE_SUBSCRIPT:
+    case CODE_ITERATE:
+    case CODE_ITERATOR_VALUE:
     case CODE_JUMP:
     case CODE_LOOP:
     case CODE_JUMP_IF:

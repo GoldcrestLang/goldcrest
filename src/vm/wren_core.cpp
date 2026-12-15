@@ -864,31 +864,12 @@ static bool range_iterate(WrenVM* vm, Value* args)
 {
   ObjRange* range = args[0].as<ObjRange>();
 
-  // Special case: empty range.
-  if (range->from == range->to && !range->isInclusive) return result(args, FALSE_VAL);
-
   // Start the iteration.
-  if (args[1].isNull()) return result(args, range->from);
+  if (args[1].isNull()) return result(args, range->iterate());
 
   if (!validateNum(vm, args[1], "Iterator")) return false;
 
-  double iterator = args[1].asNum();
-
-  // Iterate towards [to] from [from].
-  if (range->from < range->to)
-  {
-    iterator++;
-    if (iterator > range->to) return result(args, FALSE_VAL);
-  }
-  else
-  {
-    iterator--;
-    if (iterator < range->to) return result(args, FALSE_VAL);
-  }
-
-  if (!range->isInclusive && iterator == range->to) return result(args, FALSE_VAL);
-
-  return result(args, iterator);
+  return result(args, range->iterate(args[1].asNum()));
 }
 
 static bool range_iteratorValue(WrenVM* vm, Value* args)
