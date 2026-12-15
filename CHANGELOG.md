@@ -56,6 +56,15 @@ up its memory by recursing.
   last one.
 - Removing keys from a map while iterating over it skips no entry and repeats
   none.
+- `List.sort()` is stable: elements that are neither before the other stay in the
+  order they were. It is a merge sort now; the quicksort before it took time
+  proportional to the square of the length for a list that was in order already.
+- Loops of the core library that went through everything one by one, or copied
+  the string so far for every next piece, no longer do: `join()`, and with it
+  string interpolation and the `toString` of lists and maps, `replace()` and `*` of
+  a string, `contains()` of a list and of a map's keys, and `count` and
+  `contains()` of a range. Searching a string for a single character is faster
+  too, and so is compiling a program with many names.
 - Recursion without an end is the runtime error "Stack overflow.", at 65536
   calls in one fiber, where it used to take all the memory there is.
 - The stack trace of an error is cut to 20 calls from each end when it has more

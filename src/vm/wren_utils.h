@@ -138,8 +138,15 @@ using ByteBuffer = Buffer<uint8_t>;
 using IntBuffer = Buffer<int>;
 
 // The names of methods, variables or fields. The index of a name is its symbol.
-// TODO: Change this to use a map.
-using SymbolTable = Buffer<ObjString*>;
+// Nothing but wrenSymbolTableAdd() may add one.
+struct SymbolTable : Buffer<ObjString*>
+{
+  using Buffer::Buffer;
+
+  // A hash table of the symbols, with -1 in the empty slots: open addressing with
+  // linear probing. A table of few names has none, they are compared one by one.
+  IntBuffer slots{vm};
+};
 
 // Adds name to the symbol table. Returns the index of it in the table.
 int wrenSymbolTableAdd(SymbolTable& symbols, std::string_view name);

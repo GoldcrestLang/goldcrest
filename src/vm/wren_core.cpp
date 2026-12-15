@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <cmath>
@@ -367,6 +368,26 @@ static bool list_iteratorValue(WrenVM* vm, Value* args)
   return result(args, list->elements[index]);
 }
 
+// Concatenates the elements, which must be strings, with the argument between
+// them.
+static bool list_joinStrings(WrenVM* vm, Value* args)
+{
+  const ObjList* list = args[0].as<ObjList>();
+  for (Value element : list->elements)
+  {
+    if (!validateString(vm, element, "Right operand")) return false;
+  }
+
+  if (list->elements.count > 1 && !validateString(vm, args[1], "Right operand"))
+  {
+    return false;
+  }
+
+  const std::string_view separator = list->elements.count > 1
+      ? args[1].as<ObjString>()->text() : std::string_view();
+  return result(args, wrenJoinStrings(vm, list, separator));
+}
+
 static bool list_removeAt(WrenVM* vm, Value* args)
 {
   ObjList* list = args[0].as<ObjList>();
@@ -381,6 +402,31 @@ static bool list_removeValue(WrenVM* vm, Value* args) {
   int index = wrenListIndexOf(list, args[1]);
   if(index == -1) return result(args, NULL_VAL);
   return result(args, wrenListRemoveAt(vm, list, index));
+}
+
+// Whether the list has an element that is equal to the argument, or null when
+// only the script can tell: its classes may have an == of their own.
+static bool list_containsValue(WrenVM* vm, Value* args)
+{
+  const ObjList* list = args[0].as<ObjList>();
+  const Value value = args[1];
+
+  // Numbers are compared as such: 0 is equal to -0, and NaN not to itself.
+  if (value.isNum())
+  {
+    const double number = value.asNum();
+    return result(args, std::ranges::any_of(list->elements, [=](Value element)
+    {
+      return element.isNum() && element.asNum() == number;
+    }));
+  }
+
+  if (value.is<ObjInstance>() || value.is<ObjForeign>() || value.is<ObjClass>())
+  {
+    return result(args, NULL_VAL);
+  }
+
+  return result(args, wrenListIndexOf(list, value) != -1);
 }
 
 static bool list_indexOf(WrenVM* vm, Value* args)
@@ -1360,7 +1406,9 @@ void wrenInitializeCore(WrenVM* vm)
   primitive(vm, vm->listClass, "iteratorValue(_)", list_iteratorValue);
   primitive(vm, vm->listClass, "removeAt(_)", list_removeAt);
   primitive(vm, vm->listClass, "remove(_)", list_removeValue);
+  primitive(vm, vm->listClass, "containsValue_(_)", list_containsValue);
   primitive(vm, vm->listClass, "indexOf(_)", list_indexOf);
+  primitive(vm, vm->listClass, "joinStrings_(_)", list_joinStrings);
   primitive(vm, vm->listClass, "swap(_,_)", list_swap);
 
   vm->mapClass = wrenFindVariable(coreModule, "Map").as<ObjClass>();

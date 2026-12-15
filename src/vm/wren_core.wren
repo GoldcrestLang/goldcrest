@@ -97,16 +97,12 @@ class Sequence {
   join() { join("") }
 
   join(sep) {
-    var first = true
-    var result = ""
-
+    var strings = List.new()
     for (element in this) {
-      if (!first) result = result + sep
-      first = false
-      result = result + element.toString
+      strings.add(element.toString)
     }
 
-    return result
+    return strings.joinStrings_(sep)
   }
 
   toList {
@@ -123,6 +119,8 @@ class MapSequence is Sequence {
     _sequence = sequence
     _fn = fn
   }
+
+  count { _sequence.count }
 
   iterate(iterator) { _sequence.iterate(iterator) }
   iteratorValue(iterator) { _fn.call(_sequence.iteratorValue(iterator)) }
@@ -218,22 +216,7 @@ class String is Sequence {
       Fiber.abort("To must be a string.")
     }
 
-    var result = ""
-
-    var last = 0
-    var index = 0
-
-    var fromSize = from.byteCount_
-    var size = byteCount_
-
-    while (last < size && (index = indexOf(from, last)) != -1) {
-      result = result + this[last...index] + to
-      last = index + fromSize
-    }
-
-    if (last < size) result = result + this[last..-1]
-
-    return result
+    return split(from).joinStrings_(to)
   }
 
   trim() { trim_("\t\r\n ", true, true) }
@@ -283,11 +266,7 @@ class String is Sequence {
       Fiber.abort("Count must be a non-negative integer.")
     }
 
-    var result = ""
-    for (i in 0...count) {
-      result = result + this
-    }
-    return result
+    return List.filled(count, this).joinStrings_("")
   }
 }
 
@@ -323,39 +302,66 @@ class List is Sequence {
     return other
   }
 
+  contains(element) {
+    var found = containsValue_(element)
+    return found == null ? super.contains(element) : found
+  }
+
   sort() { sort {|low, high| low < high } }
 
   sort(comparer) {
     if (!(comparer is Fn)) {
       Fiber.abort("Comparer must be a function.")
     }
-    quicksort_(0, count - 1, comparer)
+    mergeSort_(0, count, comparer, this[0..-1])
     return this
   }
 
-  quicksort_(low, high, comparer) {
-    if (low < high) {
-      var p = partition_(low, high, comparer)
-      quicksort_(low, p - 1, comparer)
-      quicksort_(p + 1, high, comparer)
+  // Sorts the elements from [start] up to [end]. Elements that are neither
+  // before the other stay in the order they were. [left] is a list at least as
+  // long as this one, to keep elements in meanwhile.
+  mergeSort_(start, end, comparer, left) {
+    if (end - start <= 8) {
+      insertionSort_(start, end, comparer)
+      return
+    }
+
+    var middle = ((start + end) / 2).floor
+    mergeSort_(start, middle, comparer, left)
+    mergeSort_(middle, end, comparer, left)
+
+    // The halves may be in order already.
+    if (!comparer.call(this[middle], this[middle - 1])) return
+
+    for (i in start...middle) left[i] = this[i]
+
+    var a = start
+    var b = middle
+    var to = start
+    while (a < middle) {
+      if (b < end && comparer.call(this[b], left[a])) {
+        this[to] = this[b]
+        b = b + 1
+      } else {
+        this[to] = left[a]
+        a = a + 1
+      }
+      to = to + 1
     }
   }
 
-  partition_(low, high, comparer) {
-    var p = this[high]
-    var i = low - 1
-    for (j in low..(high-1)) {
-      if (comparer.call(this[j], p)) {  
-        i = i + 1
-        var t = this[i]
-        this[i] = this[j]
-        this[j] = t
+  insertionSort_(start, end, comparer) {
+    var i = start + 1
+    while (i < end) {
+      var element = this[i]
+      var to = i
+      while (to > start && comparer.call(element, this[to - 1])) {
+        this[to] = this[to - 1]
+        to = to - 1
       }
+      this[to] = element
+      i = i + 1
     }
-    var t = this[i+1]
-    this[i+1] = this[high]
-    this[high] = t
-    return i+1
   }
 
   toString { "[%(join(", "))]" }
@@ -386,16 +392,8 @@ class Map is Sequence {
   values { MapValueSequence.new(this) }
 
   toString {
-    var first = true
-    var result = "{"
-
-    for (key in keys) {
-      if (!first) result = result + ", "
-      first = false
-      result = result + "%(key): %(this[key])"
-    }
-
-    return result + "}"
+    var entries = keys.map {|key| "%(key): %(this[key])" }
+    return "{%(entries.join(", "))}"
   }
 
   iteratorValue(iterator) {
@@ -422,6 +420,9 @@ class MapKeySequence is Sequence {
     _map = map
   }
 
+  contains(key) { key is String ? _map.containsKey(key) : super.contains(key) }
+  count { _map.count }
+
   iterate(n) { _map.iterate(n) }
   iteratorValue(iterator) { _map.keyIteratorValue_(iterator) }
 }
@@ -431,11 +432,25 @@ class MapValueSequence is Sequence {
     _map = map
   }
 
+  count { _map.count }
+
   iterate(n) { _map.iterate(n) }
   iteratorValue(iterator) { _map.valueIteratorValue_(iterator) }
 }
 
-class Range is Sequence {}
+class Range is Sequence {
+  // From an integer, a range goes over integers, and there is no need to.
+  contains(element) {
+    if (!(element is Num) || !from.isInteger) return super.contains(element)
+    return element.isInteger && element >= min && element <= max &&
+        (isInclusive || element != to)
+  }
+
+  count {
+    if (!from.isInteger || !to.isInteger) return super.count
+    return max - min + (isInclusive ? 1 : 0)
+  }
+}
 
 class System {
   static print() {

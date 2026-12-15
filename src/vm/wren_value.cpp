@@ -558,22 +558,27 @@ static ObjString* allocateString(WrenVM* vm, size_t length)
   return string;
 }
 
-// Calculates and stores the hash code for [string].
-static void hashString(ObjString* string)
+uint32_t wrenHashText(std::string_view text)
 {
   // FNV-1a hash. See: http://www.isthe.com/chongo/tech/comp/fnv/
   uint32_t hash = 2166136261u;
-
-  // This is O(n) on the length of the string, but we only call this when a new
-  // string is created. Since the creation is also O(n) (to copy/initialize all
-  // the bytes), we allow this here.
-  for (uint32_t i = 0; i < string->length; i++)
+  for (char c : text)
   {
-    hash ^= string->value[i];
+    hash ^= c;
     hash *= 16777619;
   }
 
-  string->hash = hash;
+  return hash;
+}
+
+// Calculates and stores the hash code for [string].
+//
+// This is O(n) on the length of the string, but we only call this when a new
+// string is created. Since the creation is also O(n) (to copy/initialize all
+// the bytes), we allow this here.
+static void hashString(ObjString* string)
+{
+  string->hash = wrenHashText(string->text());
 }
 
 Value wrenNewString(WrenVM* vm, std::string_view text)
@@ -594,6 +599,29 @@ Value wrenConcatenate(WrenVM* vm,
 
   hashString(string);
   return Value(string);
+}
+
+Value wrenJoinStrings(WrenVM* vm, const ObjList* strings,
+                      std::string_view separator)
+{
+  if (strings->elements.count == 0) return wrenNewString(vm, "");
+
+  size_t length = separator.size() * (strings->elements.count - 1);
+  for (Value string : strings->elements) length += string.as<ObjString>()->length;
+
+  ObjString* joined = allocateString(vm, length);
+
+  char* end = joined->value;
+  for (int i = 0; i < strings->elements.count; i++)
+  {
+    if (i > 0) end += separator.copy(end, separator.size());
+
+    const std::string_view string = strings->elements[i].as<ObjString>()->text();
+    end += string.copy(end, string.size());
+  }
+
+  hashString(joined);
+  return Value(joined);
 }
 
 Value wrenNewStringFromRange(WrenVM* vm, ObjString* source, int start,
@@ -731,6 +759,15 @@ uint32_t wrenStringFind(const ObjString* haystack, const ObjString* needle,
 
   // If the startIndex is too far it also won't be found.
   if (start >= haystack->length) return UINT32_MAX;
+
+  // Filling the table below takes longer than going through a short haystack.
+  // And for a single character nothing is as fast as memchr(), which this is.
+  if (needle->length == 1 || haystack->length - start < 256)
+  {
+    const size_t found = haystack->text().find(needle->text(), start);
+    return found == std::string_view::npos ? UINT32_MAX
+                                           : static_cast<uint32_t>(found);
+  }
 
   // Pre-calculate the shift table. For each character (8-bit value), we
   // determine how far the search window can be advanced if that character is

@@ -138,7 +138,7 @@ It is a runtime error if the index is not an integer or is out of bounds.
 
 ### **sort**(), **sort**(comparer)
 
-Sorts the elements of a list in-place; altering the list. The default sort is implemented using the quicksort algorithm.
+Sorts the elements of a list in-place; altering the list. The sort is stable: elements that are neither before the other stay in the order they were.
 
 <pre class="snippet">
 var list = [4, 1, 3, 2].sort()

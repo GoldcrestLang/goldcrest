@@ -1,15 +1,45 @@
+#include <algorithm>
 #include <cstring>
 
 #include "wren_utils.h"
 #include "wren_vm.h"
 
+// The most names a symbol table has without a hash table.
+static constexpr int SMALL_SYMBOL_TABLE = 8;
+
+// Puts [symbol] in the hash table of [symbols].
+static void addSlot(SymbolTable& symbols, int symbol)
+{
+  const uint32_t mask = symbols.slots.count - 1;
+  uint32_t slot = symbols[symbol]->hash & mask;
+  while (symbols.slots[slot] != -1) slot = (slot + 1) & mask;
+
+  symbols.slots[slot] = symbol;
+}
+
 int wrenSymbolTableAdd(SymbolTable& symbols, std::string_view name)
 {
-  ObjString* symbol = wrenNewString(symbols.vm, name).as<ObjString>();
+  ObjString* string = wrenNewString(symbols.vm, name).as<ObjString>();
 
-  Root symbolRoot(symbols.vm, symbol);
-  symbols.write(symbol);
-  return symbols.count - 1;
+  Root stringRoot(symbols.vm, string);
+  symbols.write(string);
+
+  const int symbol = symbols.count - 1;
+  if (symbols.count <= SMALL_SYMBOL_TABLE) return symbol;
+
+  // At most half of the slots are in use.
+  if (symbols.count * 2 <= symbols.slots.count)
+  {
+    addSlot(symbols, symbol);
+    return symbol;
+  }
+
+  const int numSlots = wrenPowerOf2Ceil(symbols.count * 2);
+  symbols.slots.fill(-1, numSlots - symbols.slots.count);
+  std::ranges::fill(symbols.slots, -1);
+  for (int i = 0; i < symbols.count; i++) addSlot(symbols, i);
+
+  return symbol;
 }
 
 int wrenSymbolTableEnsure(SymbolTable& symbols, std::string_view name)
@@ -24,11 +54,22 @@ int wrenSymbolTableEnsure(SymbolTable& symbols, std::string_view name)
 
 int wrenSymbolTableFind(const SymbolTable& symbols, std::string_view name)
 {
-  // See if the symbol is already defined.
-  // TODO: O(n). Do something better.
-  for (int i = 0; i < symbols.count; i++)
+  if (symbols.slots.count == 0)
   {
-    if (symbols[i]->text() == name) return i;
+    for (int i = 0; i < symbols.count; i++)
+    {
+      if (symbols[i]->text() == name) return i;
+    }
+
+    return -1;
+  }
+
+  const uint32_t hash = wrenHashText(name);
+  const uint32_t mask = symbols.slots.count - 1;
+  for (uint32_t slot = hash & mask; symbols.slots[slot] != -1; slot = (slot + 1) & mask)
+  {
+    const int symbol = symbols.slots[slot];
+    if (symbols[symbol]->hash == hash && symbols[symbol]->text() == name) return symbol;
   }
 
   return -1;
@@ -40,6 +81,7 @@ void wrenBlackenSymbolTable(WrenVM* vm, const SymbolTable& symbols)
 
   // Keep track of how much memory is still in use.
   vm->bytesAllocated += symbols.capacity * sizeof(ObjString*);
+  vm->bytesAllocated += symbols.slots.capacity * sizeof(int);
 }
 
 int wrenUtf8EncodeNumBytes(int value)

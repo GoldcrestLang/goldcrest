@@ -842,8 +842,15 @@ ObjModule* wrenNewModule(WrenVM* vm, ObjString* name);
 // Creates a new range from [from] to [to].
 Value wrenNewRange(WrenVM* vm, double from, double to, bool isInclusive);
 
+// The hash code of a string with this [text].
+uint32_t wrenHashText(std::string_view text);
+
 // Creates a new string object and copies [text] into it.
 Value wrenNewString(WrenVM* vm, std::string_view text);
+
+// Creates a new string from the [strings], with [separator] between them.
+Value wrenJoinStrings(WrenVM* vm, const ObjList* strings,
+                      std::string_view separator);
 
 // Creates a new string from all the [parts], one after another.
 Value wrenConcatenate(WrenVM* vm,
