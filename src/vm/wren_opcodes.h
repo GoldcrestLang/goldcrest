@@ -194,7 +194,7 @@ OPCODE(METHOD_INSTANCE, -2)
 // closure.
 OPCODE(METHOD_STATIC, -2)
 
-// This is executed at the end of the module's body. Pushes NULL onto the stack
+// This is executed at the end of the module's body. Pushes nullptr onto the stack
 // as the "return value" of the import statement and stores the module as the
 // most recently imported one.
 OPCODE(END_MODULE, 1)

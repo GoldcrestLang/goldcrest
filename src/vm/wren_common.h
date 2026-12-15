@@ -8,7 +8,7 @@
 //
 // This header is *not* intended to be included by code outside of Wren itself.
 
-#include <stdint.h>
+#include <cstdint>
 
 // These flags let you control some details of the interpreter's implementation.
 // Usually they trade-off a bit of portability for speed. They default to the
@@ -132,17 +132,17 @@
 
 // Use the VM's allocator to allocate an object of [type].
 #define ALLOCATE(vm, type)                                                     \
-    ((type*)wrenReallocate(vm, NULL, 0, sizeof(type)))
+    ((type*)wrenReallocate(vm, nullptr, 0, sizeof(type)))
 
 // Use the VM's allocator to allocate an object of [mainType] containing a
 // flexible array of [count] objects of [arrayType].
 #define ALLOCATE_FLEX(vm, mainType, arrayType, count)                          \
-    ((mainType*)wrenReallocate(vm, NULL, 0,                                    \
+    ((mainType*)wrenReallocate(vm, nullptr, 0,                                 \
         sizeof(mainType) + sizeof(arrayType) * (count)))
 
 // Use the VM's allocator to allocate an array of [count] elements of [type].
 #define ALLOCATE_ARRAY(vm, type, count)                                        \
-    ((type*)wrenReallocate(vm, NULL, 0, sizeof(type) * (count)))
+    ((type*)wrenReallocate(vm, nullptr, 0, sizeof(type) * (count)))
 
 // Use the VM's allocator to free the previously allocated memory at [pointer].
 #define DEALLOCATE(vm, pointer) wrenReallocate(vm, pointer, 0, 0)
@@ -165,7 +165,7 @@
 // Assertions add significant overhead, so are only enabled in debug builds.
 #ifdef DEBUG
 
-  #include <stdio.h>
+  #include <cstdio>
 
   #define ASSERT(condition, message)                                           \
       do                                                                       \

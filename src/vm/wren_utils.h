@@ -8,67 +8,61 @@
 
 // Forward declare this here to break a cycle between wren_utils.h and
 // wren_value.h.
-typedef struct sObjString ObjString;
+struct ObjString;
 
-// We need buffers of a few different types. To avoid lots of casting between
-// void* and back, we'll use the preprocessor as a poor man's generics and let
-// it generate a few type-specific ones.
-#define DECLARE_BUFFER(name, type)                                             \
-    typedef struct                                                             \
-    {                                                                          \
-      type* data;                                                              \
-      int count;                                                               \
-      int capacity;                                                            \
-    } name##Buffer;                                                            \
-    void wren##name##BufferInit(name##Buffer* buffer);                         \
-    void wren##name##BufferClear(WrenVM* vm, name##Buffer* buffer);            \
-    void wren##name##BufferFill(WrenVM* vm, name##Buffer* buffer, type data,   \
-                                int count);                                    \
-    void wren##name##BufferWrite(WrenVM* vm, name##Buffer* buffer, type data)
+// Defined in wren_vm.cpp: see wren_vm.h.
+void* wrenReallocate(WrenVM* vm, void* memory, size_t oldSize, size_t newSize);
 
-// This should be used once for each type instantiation, somewhere in a .c file.
-#define DEFINE_BUFFER(name, type)                                              \
-    void wren##name##BufferInit(name##Buffer* buffer)                          \
-    {                                                                          \
-      buffer->data = NULL;                                                     \
-      buffer->capacity = 0;                                                    \
-      buffer->count = 0;                                                       \
-    }                                                                          \
-                                                                               \
-    void wren##name##BufferClear(WrenVM* vm, name##Buffer* buffer)             \
-    {                                                                          \
-      wrenReallocate(vm, buffer->data, 0, 0);                                  \
-      wren##name##BufferInit(buffer);                                          \
-    }                                                                          \
-                                                                               \
-    void wren##name##BufferFill(WrenVM* vm, name##Buffer* buffer, type data,   \
-                                int count)                                     \
-    {                                                                          \
-      if (buffer->capacity < buffer->count + count)                            \
-      {                                                                        \
-        int capacity = wrenPowerOf2Ceil(buffer->count + count);                \
-        buffer->data = (type*)wrenReallocate(vm, buffer->data,                 \
-            buffer->capacity * sizeof(type), capacity * sizeof(type));         \
-        buffer->capacity = capacity;                                           \
-      }                                                                        \
-                                                                               \
-      for (int i = 0; i < count; i++)                                          \
-      {                                                                        \
-        buffer->data[buffer->count++] = data;                                  \
-      }                                                                        \
-    }                                                                          \
-                                                                               \
-    void wren##name##BufferWrite(WrenVM* vm, name##Buffer* buffer, type data)  \
-    {                                                                          \
-      wren##name##BufferFill(vm, buffer, data, 1);                             \
+// Returns the smallest power of two that is equal to or greater than [n].
+int wrenPowerOf2Ceil(int n);
+
+// A growable array whose memory comes from the VM's allocator. It has neither a
+// constructor nor a destructor: most buffers are in objects the garbage collector
+// allocates and frees, which init() and clear() them by hand.
+template <typename T>
+struct Buffer
+{
+  T* data;
+  int count;
+  int capacity;
+
+  void init()
+  {
+    data = nullptr;
+    capacity = 0;
+    count = 0;
+  }
+
+  // Frees the elements and leaves the buffer empty.
+  void clear(WrenVM* vm)
+  {
+    wrenReallocate(vm, data, 0, 0);
+    init();
+  }
+
+  // Appends [times] copies of [value].
+  void fill(WrenVM* vm, T value, int times)
+  {
+    if (capacity < count + times)
+    {
+      int grown = wrenPowerOf2Ceil(count + times);
+      data = static_cast<T*>(wrenReallocate(vm, data, capacity * sizeof(T),
+                                            grown * sizeof(T)));
+      capacity = grown;
     }
 
-DECLARE_BUFFER(Byte, uint8_t);
-DECLARE_BUFFER(Int, int);
-DECLARE_BUFFER(String, ObjString*);
+    for (int i = 0; i < times; i++) data[count++] = value;
+  }
+
+  void write(WrenVM* vm, T value) { fill(vm, value, 1); }
+};
+
+using ByteBuffer = Buffer<uint8_t>;
+using IntBuffer = Buffer<int>;
+using StringBuffer = Buffer<ObjString*>;
 
 // TODO: Change this to use a map.
-typedef StringBuffer SymbolTable;
+using SymbolTable = StringBuffer;
 
 // Initializes the symbol table.
 void wrenSymbolTableInit(SymbolTable* symbols);
@@ -114,9 +108,6 @@ int wrenUtf8Decode(const uint8_t* bytes, uint32_t length);
 // If the character at that index is not the beginning of a UTF-8 sequence,
 // returns 0.
 int wrenUtf8DecodeNumBytes(uint8_t byte);
-
-// Returns the smallest power of two that is equal to or greater than [n].
-int wrenPowerOf2Ceil(int n);
 
 // Validates that [value] is within `[0, count)`. Also allows
 // negative indices which map backwards from the end. Returns the valid positive

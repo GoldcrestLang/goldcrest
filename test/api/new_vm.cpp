@@ -1,10 +1,10 @@
-#include <string.h>
+#include <cstring>
 
 #include "new_vm.h"
 
 static void nullConfig(WrenVM* vm)
 {
-  WrenVM* otherVM = wrenNewVM(NULL);
+  WrenVM* otherVM = wrenNewVM(nullptr);
 
   // We should be able to execute code.
   WrenInterpretResult result = wrenInterpret(otherVM, "main", "1 + 2");
@@ -15,7 +15,7 @@ static void nullConfig(WrenVM* vm)
 
 static void multipleInterpretCalls(WrenVM* vm)
 {
-  WrenVM* otherVM = wrenNewVM(NULL);
+  WrenVM* otherVM = wrenNewVM(nullptr);
   WrenInterpretResult result;
 
   bool correct = true;
@@ -55,7 +55,7 @@ static char lastError[64];
 
 static const char* interruptThird(WrenVM* vm)
 {
-  return ++interrupts % 3 == 0 ? "Interrupted." : NULL;
+  return ++interrupts % 3 == 0 ? "Interrupted." : nullptr;
 }
 
 static void saveError(WrenVM* vm, WrenErrorType type, const char* module,
@@ -77,7 +77,7 @@ static void interrupt(WrenVM* vm)
 {
   WrenConfiguration config;
   wrenInitConfiguration(&config);
-  bool correct = config.interruptFn == NULL;
+  bool correct = config.interruptFn == nullptr;
 
   config.interruptFn = interruptThird;
   config.errorFn = saveError;
@@ -120,5 +120,5 @@ WrenForeignMethodFn newVMBindMethod(const char* signature)
   if (strcmp(signature, "static VM.multipleInterpretCalls()") == 0) return multipleInterpretCalls;
   if (strcmp(signature, "static VM.interrupt()") == 0) return interrupt;
 
-  return NULL;
+  return nullptr;
 }

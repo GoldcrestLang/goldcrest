@@ -10,12 +10,12 @@
 // at one time.
 #define WREN_MAX_TEMP_ROOTS 8
 
-typedef enum
+enum Code
 {
   #define OPCODE(name, _) CODE_##name,
   #include "wren_opcodes.h"
   #undef OPCODE
-} Code;
+};
 
 // A handle to a value, basically just a linked list of extra GC roots.
 //
@@ -86,7 +86,7 @@ struct WrenVM
 
   int numTempRoots;
   
-  // Pointer to the first node in the linked list of active handles or NULL if
+  // Pointer to the first node in the linked list of active handles or nullptr if
   // there are none.
   WrenHandle* handles;
   
@@ -94,7 +94,7 @@ struct WrenVM
   // the C API. During a foreign method, this will be in the stack of the fiber
   // that is executing a method.
   //
-  // If not in a foreign method, this is initially NULL. If the user requests
+  // If not in a foreign method, this is initially nullptr. If the user requests
   // slots by calling wrenEnsureSlots(), a stack is created and this is
   // initialized.
   Value* apiStack;
@@ -119,8 +119,8 @@ struct WrenVM
 // A generic allocation function that handles all explicit memory management.
 // It's used like so:
 //
-// - To allocate new memory, [memory] is NULL and [oldSize] is zero. It should
-//   return the allocated memory or NULL on failure.
+// - To allocate new memory, [memory] is nullptr and [oldSize] is zero. It should
+//   return the allocated memory or nullptr on failure.
 //
 // - To attempt to grow an existing allocation, [memory] is the memory,
 //   [oldSize] is its previous size, and [newSize] is the desired size.
@@ -131,7 +131,7 @@ struct WrenVM
 //   but it will always return [memory].
 //
 // - To free memory, [memory] will be the memory to free and [newSize] and
-//   [oldSize] will be zero. It should return NULL.
+//   [oldSize] will be zero. It should return nullptr.
 void* wrenReallocate(WrenVM* vm, void* memory, size_t oldSize, size_t newSize);
 
 // Invoke the finalizer for the foreign object referenced by [foreign].
@@ -143,7 +143,7 @@ WrenHandle* wrenMakeHandle(WrenVM* vm, Value value);
 // Compile [source] in the context of [module] and wrap in a fiber that can
 // execute it.
 //
-// Returns NULL if a compile error occurred.
+// Returns nullptr if a compile error occurred.
 ObjClosure* wrenCompileSource(WrenVM* vm, const char* module,
                               const char* source, bool isExpression,
                               bool printErrors);
@@ -167,7 +167,7 @@ int wrenDeclareVariable(WrenVM* vm, ObjModule* module, const char* name,
                         size_t length, int line);
 
 // Adds a new top-level variable named [name] to [module], and optionally
-// populates line with the line of the implicit first use (line can be NULL).
+// populates line with the line of the implicit first use (line can be nullptr).
 //
 // Returns the symbol for the new variable, -1 if a variable with the given name
 // is already defined, or -2 if there are too many variables defined.
@@ -236,7 +236,7 @@ static inline ObjClass* wrenGetClassInline(WrenVM* vm, Value value)
 #endif
 
   UNREACHABLE();
-  return NULL;
+  return nullptr;
 }
 
 // Returns `true` if [name] is a local variable name (starts with a lowercase

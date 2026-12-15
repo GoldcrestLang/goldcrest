@@ -303,12 +303,12 @@
   // Reads the contents of the file at [path] and returns it as a heap allocated
   // string.
   //
-  // Returns `NULL` if the path could not be found. Exits if it was found but
+  // Returns `nullptr` if the path could not be found. Exits if it was found but
   // could not be read.
   char* readFile(const char* path)
   {
     FILE* file = fopen(path, "rb");
-    if (file == NULL) return NULL;
+    if (file == nullptr) return nullptr;
 
     // Find out how big the file is.
     fseek(file, 0L, SEEK_END);
@@ -317,7 +317,7 @@
 
     // Allocate a buffer for it.
     char* buffer = (char*)malloc(fileSize + 1);
-    if (buffer == NULL)
+    if (buffer == nullptr)
     {
       fprintf(stderr, "Could not read file \"%s\".\n", path);
       exit(WREN_EX_IOERR);
@@ -368,7 +368,7 @@
   {
     if (result.source) {
       free((void*)result.source);
-      result.source = NULL;
+      result.source = nullptr;
     }
   }
 
@@ -433,7 +433,7 @@
   WrenInterpretResult runFile(WrenVM* vm, const char* path)
   {
     char* source = readFile(path);
-    if (source == NULL)
+    if (source == nullptr)
     {
       fprintf(stderr, "Could not find file \"%s\".\n", path);
       exit(WREN_EX_NOINPUT);

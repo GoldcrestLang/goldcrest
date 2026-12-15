@@ -1,4 +1,4 @@
-#include <string.h>
+#include <cstring>
 
 #include "maps.h"
 
@@ -112,7 +112,7 @@ WrenForeignMethodFn mapsBindMethod(const char* signature)
   if (strcmp(signature, "static Maps.contains(_,_)") == 0) return containsWren;
   if (strcmp(signature, "static Maps.invalidInsert(_)") == 0) return invalidInsert;
 
-  return NULL;
+  return nullptr;
 }
 
 void foreignAllocate(WrenVM* vm) {

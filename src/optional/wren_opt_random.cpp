@@ -2,8 +2,8 @@
 
 #if WREN_OPT_RANDOM
 
-#include <string.h>
-#include <time.h>
+#include <cstring>
+#include <ctime>
 
 #include "wren.h"
 #include "wren_vm.h"
@@ -13,11 +13,11 @@
 // Implements the well equidistributed long-period linear PRNG (WELL512a).
 //
 // https://en.wikipedia.org/wiki/Well_equidistributed_long-period_linear
-typedef struct
+struct Well512
 {
   uint32_t state[16];
   uint32_t index;
-} Well512;
+};
 
 // Code from: http://www.lomont.org/Math/Papers/2008/Lomont_PRNG_2008.pdf
 static uint32_t advanceState(Well512* well)
@@ -47,7 +47,7 @@ static void randomSeed0(WrenVM* vm)
 {
   Well512* well = (Well512*)wrenGetSlotForeign(vm, 0);
 
-  srand((uint32_t)time(NULL));
+  srand((uint32_t)time(nullptr));
   for (int i = 0; i < 16; i++)
   {
     well->state[i] = rand();
@@ -114,7 +114,7 @@ WrenForeignClassMethods wrenRandomBindForeignClass(WrenVM* vm,
   ASSERT(strcmp(className, "Random") == 0, "Should be in Random class.");
   WrenForeignClassMethods methods;
   methods.allocate = randomAllocate;
-  methods.finalize = NULL;
+  methods.finalize = nullptr;
   return methods;
 }
 
@@ -138,7 +138,7 @@ WrenForeignMethodFn wrenRandomBindForeignMethod(WrenVM* vm,
   if (strcmp(signature, "int()") == 0) return randomInt0;
   
   ASSERT(false, "Unknown method.");
-  return NULL;
+  return nullptr;
 }
 
 #endif

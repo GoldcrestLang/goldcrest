@@ -1,4 +1,4 @@
-#include <string.h>
+#include <cstring>
 
 #include "lists.h"
 
@@ -80,5 +80,5 @@ WrenForeignMethodFn listsBindMethod(const char* signature)
   if (strcmp(signature, "static Lists.set()") == 0) return set;
   if (strcmp(signature, "static Lists.get(_,_)") == 0) return get;
 
-  return NULL;
+  return nullptr;
 }

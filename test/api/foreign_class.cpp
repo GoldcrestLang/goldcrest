@@ -1,5 +1,5 @@
-#include <stdio.h>
-#include <string.h>
+#include <cstdio>
+#include <cstring>
 
 #include "foreign_class.h"
 
@@ -97,7 +97,7 @@ WrenForeignMethodFn foreignClassBindMethod(const char* signature)
   if (strcmp(signature, "Point.translate(_,_,_)") == 0) return pointTranslate;
   if (strcmp(signature, "Point.toString") == 0) return pointToString;
 
-  return NULL;
+  return nullptr;
 }
 
 void foreignClassBindClass(

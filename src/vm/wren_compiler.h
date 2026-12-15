@@ -4,7 +4,7 @@
 #include "wren.h"
 #include "wren_value.h"
 
-typedef struct sCompiler Compiler;
+struct Compiler;
 
 // This module defines the compiler for Wren. It takes a string of source code
 // and lexes, parses, and compiles it. Wren uses a single-pass compiler. It
@@ -23,7 +23,7 @@ typedef struct sCompiler Compiler;
 // structures and destroy them after generating code.
 
 // Compiles [source], a string of Wren source code located in [module], to an
-// [ObjFn] that will execute that code when invoked. Returns `NULL` if the
+// [ObjFn] that will execute that code when invoked. Returns `nullptr` if the
 // source contains any syntax errors.
 //
 // If [isExpression] is `true`, [source] should be a single expression, and

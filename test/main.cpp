@@ -1,10 +1,10 @@
 #include "./test.h"
 #include "./api/api_tests.h"
 
-#include <stdio.h>
-#include <string.h>
+#include <cstdio>
+#include <cstring>
 
-static WrenVM* vm = NULL;
+static WrenVM* vm = nullptr;
 
 //This is a simple test runner that serves one purpose:
 //To run the language level tests and benchmarks for Wren.

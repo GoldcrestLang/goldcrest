@@ -1,4 +1,4 @@
-#include <string.h>
+#include <cstring>
 
 #include "get_variable.h"
 
@@ -62,5 +62,5 @@ WrenForeignMethodFn getVariableBindMethod(const char* signature)
   if (strcmp(signature, "static Has.variable(_,_)") == 0) return hasVariable;
   if (strcmp(signature, "static Has.module(_)") == 0) return hasModule;
 
-  return NULL;
+  return nullptr;
 }

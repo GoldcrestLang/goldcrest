@@ -2,8 +2,8 @@
 #ifndef WREN_TEST_H
 #define WREN_TEST_H
 
-#include <stdio.h>
-#include <string.h>
+#include <cstdio>
+#include <cstring>
 #include "wren.h"
 
 // Exit codes used by the wren binaries, following the BSD standard
@@ -29,13 +29,13 @@
 // at least two characters, "/", and a single-letter directory name.
 #define MAX_COMPONENTS 2048
 
-typedef struct {
+struct Slice {
   const char* start;
   const char* end;
-} Slice;
+};
 
 // Categorizes what form a path is.
-typedef enum
+enum PathType
 {
   // An absolute path, starting with "/" on POSIX systems, a drive letter on
   // Windows, etc.
@@ -46,10 +46,10 @@ typedef enum
 
   // A path that has no leading prefix, like "foo/bar".
   PATH_TYPE_SIMPLE,
-} PathType;
+};
 
 
-typedef struct
+struct Path
 {
   // Dynamically allocated array of characters.
   char* chars;
@@ -60,7 +60,7 @@ typedef struct
 
   // Size of the allocated [chars] buffer.
   size_t capacity;
-} Path;
+};
 
 //path helpers
   void ensureCapacity(Path* path, size_t capacity);

@@ -1,5 +1,5 @@
-#include <stdio.h>
-#include <string.h>
+#include <cstdio>
+#include <cstring>
 
 #include "resolution.h"
 
@@ -71,7 +71,7 @@ static void noResolver(WrenVM* vm)
   wrenInitConfiguration(&configuration);
 
   // Should default to no resolution function.
-  if (configuration.resolveModuleFn != NULL)
+  if (configuration.resolveModuleFn != nullptr)
   {
     wrenSetSlotString(vm, 0, "Did not have null resolve function.");
     return;
@@ -83,7 +83,7 @@ static void noResolver(WrenVM* vm)
 static const char* resolveToNull(WrenVM* vm, const char* importer,
                                  const char* name)
 {
-  return NULL;
+  return nullptr;
 }
 
 static void returnsNull(WrenVM* vm)
@@ -149,7 +149,7 @@ WrenForeignMethodFn resolutionBindMethod(const char* signature)
   if (strcmp(signature, "static Resolution.shared()") == 0) return shared;
   if (strcmp(signature, "static Resolution.importer()") == 0) return importer;
 
-  return NULL;
+  return nullptr;
 }
 
 void resolutionBindClass(const char* className, WrenForeignClassMethods* methods)

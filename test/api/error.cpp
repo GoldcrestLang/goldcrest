@@ -1,5 +1,5 @@
-#include <stdio.h>
-#include <string.h>
+#include <cstdio>
+#include <cstring>
 
 #include "error.h"
 
@@ -14,5 +14,5 @@ WrenForeignMethodFn errorBindMethod(const char* signature)
 {
   if (strcmp(signature, "static Error.runtimeError") == 0) return runtimeError;
 
-  return NULL;
+  return nullptr;
 }

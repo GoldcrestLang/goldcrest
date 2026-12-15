@@ -1,5 +1,5 @@
-#include <stdio.h>
-#include <string.h>
+#include <cstdio>
+#include <cstring>
 
 #include "slots.h"
 
@@ -184,7 +184,7 @@ WrenForeignMethodFn slotsBindMethod(const char* signature)
   if (strcmp(signature, "static Slots.getListElement(_,_)") == 0) return getListElement;
   if (strcmp(signature, "static Slots.getMapValue(_,_)") == 0) return getMapValue;
 
-  return NULL;
+  return nullptr;
 }
 
 void slotsBindClass(const char* className, WrenForeignClassMethods* methods)

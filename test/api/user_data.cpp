@@ -1,4 +1,4 @@
-#include <string.h>
+#include <cstring>
 
 #include "user_data.h"
 
@@ -6,12 +6,12 @@ static const char* data = "my user data";
 static const char* otherData = "other user data";
 
 void* testReallocateFn(void* ptr, size_t newSize, void* userData) {
-  if (strcmp(static_cast<const char*>(userData), data) != 0) return NULL;
+  if (strcmp(static_cast<const char*>(userData), data) != 0) return nullptr;
 
   if (newSize == 0)
   {
     free(ptr);
-    return NULL;
+    return nullptr;
   }
 
   return realloc(ptr, newSize);
@@ -22,8 +22,8 @@ static void test(WrenVM* vm)
   WrenConfiguration configuration;
   wrenInitConfiguration(&configuration);
 
-  // Should default to NULL.
-  if (configuration.userData != NULL)
+  // Should default to nullptr.
+  if (configuration.userData != nullptr)
   {
     wrenSetSlotBool(vm, 0, false);
     return;
@@ -60,5 +60,5 @@ WrenForeignMethodFn userDataBindMethod(const char* signature)
 {
   if (strcmp(signature, "static UserData.test") == 0) return test;
 
-  return NULL;
+  return nullptr;
 }

@@ -1,6 +1,6 @@
 //For more details, visit https://wren.io/embedding/
 
-#include <stdio.h>
+#include <cstdio>
 #include "wren.h"
 
 static void writeFn(WrenVM* vm, const char* text)

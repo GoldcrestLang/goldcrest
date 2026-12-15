@@ -1,4 +1,4 @@
-#include <string.h>
+#include <cstring>
 
 #include "handle.h"
 
@@ -20,5 +20,5 @@ WrenForeignMethodFn handleBindMethod(const char* signature)
   if (strcmp(signature, "static Handle.value=(_)") == 0) return setValue;
   if (strcmp(signature, "static Handle.value") == 0) return getValue;
 
-  return NULL;
+  return nullptr;
 }

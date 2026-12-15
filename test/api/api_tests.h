@@ -2,8 +2,8 @@
 #ifndef WREN_API_TESTS_H
 #define WREN_API_TESTS_H
 
-#include <stdio.h>
-#include <string.h>
+#include <cstdio>
+#include <cstring>
 
 #include "wren.h"
 

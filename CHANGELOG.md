@@ -1,52 +1,59 @@
 # Changelog
 
-What changes in this fork of Wren. The format is that of
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+All notable changes to this fork of Wren are documented in this file.
 
-The fork starts from [wren-lang/wren][upstream] at [`99d2f0b8`][base] (its main
-branch on 2025-11-19, a little after 0.4.0), with a git history of its own. The
-versions up to 0.4.0 below are upstream's, in its own words.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/),
+and this project adheres to
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). What the version
+covers is the Wren language with its core library, and the embedding API in
+`wren.h`; the VM's own headers may change at any time.
+
+The fork starts from [wren-lang/wren][upstream] at [`99d2f0b8`][base], its main
+branch on 2025-11-19, with a git history of its own. The versions up to 0.4.0 are
+upstream's, described in its own words and sections.
 
 ## [Unreleased]
 
+The VM moves to C++, and a script can no longer hang its host or use up its
+memory by recursing.
+
 ### Added
 
-- `WrenConfiguration.interruptFn`: the VM asks the host every few thousand loop
-  iterations and calls whether the script may go on, so a host can stop one that
-  never returns.
-- A CMake build with the test suite in `ctest`, and the options
-  `WREN_ASSERTIONS`, `WREN_PLAIN_VALUES` and `WREN_GC_STRESS` to run it under.
-- `util/test.py --app` and `--timeout`.
+- `WrenConfiguration.interruptFn`, for a host to stop a script that never
+  returns: the VM asks it every few thousand loop iterations and calls whether
+  the script may go on.
+- A CMake build: `add_subdirectory()` gives the target `wren`.
 
 ### Changed
 
-- **Breaking:** the VM is C++26 and so is its API: `wren.h` no longer has C
-  linkage, and a C program cannot link to it.
-- Recursion without an end is the runtime error "Stack overflow." at 65536 calls
-  in one fiber. It used up all memory.
-- A stack trace of more than 40 frames is cut to 20 from each end.
-- The `WREN_DEBUG_*` switches can be set from the command line.
+- **Breaking:** the VM and its API in `wren.h` are C++26. Include `wren.h`
+  without `extern "C"`; a program in C can no longer link to the VM.
+- Recursion without an end is the runtime error "Stack overflow.", at 65536
+  calls in one fiber, where it used to take all the memory there is.
+- The stack trace of an error is cut to 20 calls from each end when it has more
+  than 40.
 
 ### Removed
 
-- **Breaking:** `wren.hpp`, which was for linking to a VM compiled as C.
-- The generated projects (make, Visual Studio, Xcode) and their generator, the
-  amalgamation script, the CI scripts, the browser playground `try/`, and
-  `test/unit`, which no longer compiled.
+- **Breaking:** `wren.hpp`. Include `wren.h` instead.
+- **Breaking:** the make, Visual Studio and Xcode projects and the amalgamated
+  single-file build. Use the CMake build, or compile `src/vm` and `src/optional`.
 
 ### Fixed
 
-- The arguments a function doesn't take no longer end up in its local variables:
-  in `Fn.new {|a| var b = 10 ... }.call(1, 2)` b was 2.
-- Class and method attributes could be freed by the garbage collector while they
-  were being compiled.
-
-From upstream, after 0.4.0:
-
-- Strings in a file with Windows line ends have `\n` in them, not `\r\n`.
-- A crash when the garbage collector ran while a compiler was being set up.
+- A function called with more arguments than it takes found them in its local
+  variables: in `Fn.new {|a| var b = 10 ... }.call(1, 2)` b was 2.
+- A closure that outlives its fiber read freed memory: when the fiber was never
+  resumed, or aborted, and then collected, the variables the closure shares with
+  it turned into whatever came next. The closure now keeps the fiber.
+- Crashes when garbage was collected at a bad moment: after `wrenEnsureSlots()`
+  and before the host filled the slots, at the first tokens of a source, while a
+  compiler was being set up, and in the attributes of a class or a method.
 - A module could be freed while its functions were still in use.
-- Going over the limit of 65535 method names is an error.
+- Strings spanning lines had `\r\n` in them in a file with Windows line ends.
+  They have `\n` whatever the file has.
+- Using more than 65535 different method names is a compile error; calls went to
+  the wrong methods.
 
 ## [0.4.0] - 2021-04-08
 

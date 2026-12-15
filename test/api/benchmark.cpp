@@ -1,5 +1,5 @@
-#include <string.h>
-#include <time.h>
+#include <cstring>
+#include <ctime>
 
 #include "benchmark.h"
 
@@ -77,5 +77,5 @@ WrenForeignMethodFn benchmarkBindMethod(const char* signature)
   if (strcmp(signature, "static Benchmark.arguments(_,_,_,_)") == 0) return arguments;
   if (strcmp(signature, "static Benchmark.call(_)") == 0) return call;
 
-  return NULL;
+  return nullptr;
 }

@@ -1,5 +1,5 @@
-#include <stdio.h>
-#include <string.h>
+#include <cstdio>
+#include <cstring>
 
 #include "wren.h"
 
@@ -19,7 +19,7 @@ WrenForeignMethodFn callCallsForeignBindMethod(const char* signature)
 {
   if (strcmp(signature, "static CallCallsForeign.api()") == 0) return api;
 
-  return NULL;
+  return nullptr;
 }
 
 int callCallsForeignRunTests(WrenVM* vm)

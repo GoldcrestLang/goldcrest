@@ -1,9 +1,8 @@
 #ifndef wren_h
 #define wren_h
 
-#include <stdarg.h>
-#include <stdlib.h>
-#include <stdbool.h>
+#include <cstdarg>
+#include <cstdlib>
 
 // The Wren semantic version number components.
 #define WREN_VERSION_MAJOR 0
@@ -31,20 +30,20 @@
 //
 // Wren has no global state, so all state stored by a running interpreter lives
 // here.
-typedef struct WrenVM WrenVM;
+struct WrenVM;
 
 // A handle to a Wren object.
 //
 // This lets code outside of the VM hold a persistent reference to an object.
 // After a handle is acquired, and until it is released, this ensures the
 // garbage collector will not reclaim the object it references.
-typedef struct WrenHandle WrenHandle;
+struct WrenHandle;
 
 // A generic allocation function that handles all explicit memory management
 // used by Wren. It's used like so:
 //
-// - To allocate new memory, [memory] is NULL and [newSize] is the desired
-//   size. It should return the allocated memory or NULL on failure.
+// - To allocate new memory, [memory] is nullptr and [newSize] is the desired
+//   size. It should return the allocated memory or nullptr on failure.
 //
 // - To attempt to grow an existing allocation, [memory] is the memory, and
 //   [newSize] is the desired size. It should return [memory] if it was able to
@@ -54,23 +53,23 @@ typedef struct WrenHandle WrenHandle;
 //   always return [memory].
 //
 // - To free memory, [memory] will be the memory to free and [newSize] will be
-//   zero. It should return NULL.
-typedef void* (*WrenReallocateFn)(void* memory, size_t newSize, void* userData);
+//   zero. It should return nullptr.
+using WrenReallocateFn = void*(*)(void* memory, size_t newSize, void* userData);
 
 // A function callable from Wren code, but implemented in C.
-typedef void (*WrenForeignMethodFn)(WrenVM* vm);
+using WrenForeignMethodFn = void (*)(WrenVM* vm);
 
 // A finalizer function for freeing resources owned by an instance of a foreign
 // class. Unlike most foreign methods, finalizers do not have access to the VM
 // and should not interact with it since it's in the middle of a garbage
 // collection.
-typedef void (*WrenFinalizerFn)(void* data);
+using WrenFinalizerFn = void (*)(void* data);
 
 // Gives the host a chance to canonicalize the imported module name,
 // potentially taking into account the (previously resolved) name of the module
 // that contains the import. Typically, this is used to implement relative
 // imports.
-typedef const char* (*WrenResolveModuleFn)(WrenVM* vm,
+using WrenResolveModuleFn = const char*(*)(WrenVM* vm,
     const char* importer, const char* name);
 
 // Forward declare
@@ -78,31 +77,31 @@ struct WrenLoadModuleResult;
 
 // Called after loadModuleFn is called for module [name]. The original returned result
 // is handed back to you in this callback, so that you can free memory if appropriate.
-typedef void (*WrenLoadModuleCompleteFn)(WrenVM* vm, const char* name, struct WrenLoadModuleResult result);
+using WrenLoadModuleCompleteFn = void (*)(WrenVM* vm, const char* name, struct WrenLoadModuleResult result);
 
 // The result of a loadModuleFn call. 
-// [source] is the source code for the module, or NULL if the module is not found.
+// [source] is the source code for the module, or nullptr if the module is not found.
 // [onComplete] an optional callback that will be called once Wren is done with the result.
-typedef struct WrenLoadModuleResult
+struct WrenLoadModuleResult
 {
   const char* source;
   WrenLoadModuleCompleteFn onComplete;
   void* userData;
-} WrenLoadModuleResult;
+};
 
 // Loads and returns the source code for the module [name].
-typedef WrenLoadModuleResult (*WrenLoadModuleFn)(WrenVM* vm, const char* name);
+using WrenLoadModuleFn = WrenLoadModuleResult (*)(WrenVM* vm, const char* name);
 
 // Returns a pointer to a foreign method on [className] in [module] with
 // [signature].
-typedef WrenForeignMethodFn (*WrenBindForeignMethodFn)(WrenVM* vm,
+using WrenBindForeignMethodFn = WrenForeignMethodFn (*)(WrenVM* vm,
     const char* module, const char* className, bool isStatic,
     const char* signature);
 
 // Displays a string of text to the user.
-typedef void (*WrenWriteFn)(WrenVM* vm, const char* text);
+using WrenWriteFn = void (*)(WrenVM* vm, const char* text);
 
-typedef enum
+enum WrenErrorType
 {
   // A syntax or resolution error detected at compile time.
   WREN_ERROR_COMPILE,
@@ -112,7 +111,7 @@ typedef enum
 
   // One entry of a runtime error's stack trace.
   WREN_ERROR_STACK_TRACE
-} WrenErrorType;
+};
 
 // Reports an error to the user.
 //
@@ -127,11 +126,11 @@ typedef enum
 // [module] and [line] where the method or function is defined and [message] is
 // the name of the method or function. The middle of a very deep stack trace is
 // left out.
-typedef void (*WrenErrorFn)(
+using WrenErrorFn = void (*)(
     WrenVM* vm, WrenErrorType type, const char* module, int line,
     const char* message);
 
-typedef struct
+struct WrenForeignClassMethods
 {
   // The callback invoked when the foreign object is created.
   //
@@ -142,29 +141,29 @@ typedef struct
   // The callback invoked when the garbage collector is about to collect a
   // foreign object's memory.
   //
-  // This may be `NULL` if the foreign class does not need to finalize.
+  // This may be `nullptr` if the foreign class does not need to finalize.
   WrenFinalizerFn finalize;
-} WrenForeignClassMethods;
+};
 
 // Returns a pair of pointers to the foreign methods used to allocate and
 // finalize the data for instances of [className] in resolved [module].
-typedef WrenForeignClassMethods (*WrenBindForeignClassFn)(
+using WrenBindForeignClassFn = WrenForeignClassMethods (*)(
     WrenVM* vm, const char* module, const char* className);
 
 // Asked every so often while a script runs (see [interruptFn] in
-// [WrenConfiguration]). Returning `NULL` lets the script go on. Returning a
+// [WrenConfiguration]). Returning `nullptr` lets the script go on. Returning a
 // string aborts the running fiber with it as the runtime error; Wren copies the
 // string.
 //
 // This runs in the middle of the interpreter: it must not call back into [vm],
 // other than wrenGetUserData().
-typedef const char* (*WrenInterruptFn)(WrenVM* vm);
+using WrenInterruptFn = const char*(*)(WrenVM* vm);
 
-typedef struct
+struct WrenConfiguration
 {
   // The callback Wren will use to allocate, reallocate, and deallocate memory.
   //
-  // If `NULL`, defaults to a built-in function that uses `realloc` and `free`.
+  // If `nullptr`, defaults to a built-in function that uses `realloc` and `free`.
   WrenReallocateFn reallocateFn;
 
   // The callback Wren uses to resolve a module name.
@@ -182,10 +181,10 @@ typedef struct
   // imports of the same module are detected, and how the module is reported in
   // stack traces.
   //
-  // If you leave this function NULL, then the original import string is
+  // If you leave this function nullptr, then the original import string is
   // treated as the resolved string.
   //
-  // If an import cannot be resolved by the embedder, it should return NULL and
+  // If an import cannot be resolved by the embedder, it should return nullptr and
   // Wren will report that as a runtime error.
   //
   // Wren will take ownership of the string you return and free it for you, so
@@ -207,7 +206,7 @@ typedef struct
   // previous source and not call this.
   //
   // If a module with the given name could not be found by the embedder, it
-  // should return NULL and Wren will report that as a runtime error.
+  // should return nullptr and Wren will report that as a runtime error.
   WrenLoadModuleFn loadModuleFn;
 
   // The callback Wren uses to find a foreign method and bind it to a class.
@@ -217,7 +216,7 @@ typedef struct
   // executed. It should return a pointer to the foreign function that will be
   // bound to that method.
   //
-  // If the foreign function could not be found, this should return NULL and
+  // If the foreign function could not be found, this should return nullptr and
   // Wren will report it as runtime error.
   WrenBindForeignMethodFn bindForeignMethodFn;
 
@@ -232,13 +231,13 @@ typedef struct
   // The callback Wren uses to display text when `System.print()` or the other
   // related functions are called.
   //
-  // If this is `NULL`, Wren discards any printed text.
+  // If this is `nullptr`, Wren discards any printed text.
   WrenWriteFn writeFn;
 
   // The callback Wren uses to report errors.
   //
   // When an error occurs, this will be called with the module name, line
-  // number, and an error message. If this is `NULL`, Wren doesn't report any
+  // number, and an error message. If this is `nullptr`, Wren doesn't report any
   // errors.
   WrenErrorFn errorFn;
 
@@ -287,23 +286,23 @@ typedef struct
   // A script can catch the error with `Fiber.try()`. One that then goes on
   // looping is asked about again.
   //
-  // If this is `NULL`, scripts are never interrupted.
+  // If this is `nullptr`, scripts are never interrupted.
   WrenInterruptFn interruptFn;
 
-} WrenConfiguration;
+};
 
-typedef enum
+enum WrenInterpretResult
 {
   WREN_RESULT_SUCCESS,
   WREN_RESULT_COMPILE_ERROR,
   WREN_RESULT_RUNTIME_ERROR
-} WrenInterpretResult;
+};
 
 // The type of an object stored in a slot.
 //
 // This is not necessarily the object's *class*, but instead its low level
 // representation type.
-typedef enum
+enum WrenType
 {
   WREN_TYPE_BOOL,
   WREN_TYPE_NUM,
@@ -315,7 +314,7 @@ typedef enum
 
   // The object is of a type that isn't accessible by the C API.
   WREN_TYPE_UNKNOWN
-} WrenType;
+};
 
 // Get the current wren version number.
 //
@@ -329,7 +328,7 @@ WREN_API void wrenInitConfiguration(WrenConfiguration* configuration);
 
 // Creates a new Wren virtual machine using the given [configuration]. Wren
 // will copy the configuration data, so the argument passed to this can be
-// freed after calling this. If [configuration] is `NULL`, uses a default
+// freed after calling this. If [configuration] is `nullptr`, uses a default
 // configuration.
 WREN_API WrenVM* wrenNewVM(WrenConfiguration* configuration);
 
