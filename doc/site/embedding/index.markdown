@@ -82,7 +82,7 @@ can find the [public header for Wren][wren.h]:
 [wren.h]: https://github.com/wren-lang/wren/blob/main/src/include/wren.h
 
 <pre class="snippet" data-lang="c">
-#include "wren.h"
+#include "wren.hpp"
 </pre>
 
 Wren depends only on the C standard library, so you don't usually need to link
@@ -209,7 +209,7 @@ You can find this file in the [example](https://github.com/wren-lang/wren/blob/m
 //For more details, visit https://wren.io/embedding/
 
 #include &lt;stdio.h>
-#include "wren.h"
+#include "wren.hpp"
 
 static void writeFn(WrenVM* vm, const char* text)
 {

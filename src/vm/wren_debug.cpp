@@ -25,31 +25,19 @@ void wrenDebugPrintStackTrace(WrenVM* vm)
                        nullptr, -1, "[error object]");
   }
 
-  for (int i = fiber->numFrames - 1; i >= 0; i--)
+  int count = wrenGetFrameCount(vm);
+  for (int i = 0; i < count; i++)
   {
     // Skip the middle of a deep one.
-    if (i >= TRACE_END_FRAMES && i < fiber->numFrames - TRACE_END_FRAMES)
+    if (i == TRACE_END_FRAMES && count > 2 * TRACE_END_FRAMES)
     {
-      i = TRACE_END_FRAMES;
-      continue;
+      i = count - TRACE_END_FRAMES;
     }
 
-    CallFrame* frame = &fiber->frames[i];
-    ObjFn* fn = frame->closure->fn;
-
-    // Skip over stub functions for calling methods from the C API.
-    if (fn->module == nullptr) continue;
-
-    // The built-in core module has no name. We explicitly omit it from stack
-    // traces since we don't want to highlight to a user the implementation
-    // detail of what part of the core module is written in C and what is Wren.
-    if (fn->module->name == nullptr) continue;
-
-    // -1 because IP has advanced past the instruction that it just executed.
-    int line = fn->debug->sourceLines.data[frame->ip - fn->code.data - 1];
-    vm->config.errorFn(vm, WREN_ERROR_STACK_TRACE,
-                       fn->module->name->value, line,
-                       fn->debug->name.get());
+    WrenFrame frame;
+    if (!wrenGetFrame(vm, i, &frame)) continue;
+    vm->config.errorFn(vm, WREN_ERROR_STACK_TRACE, frame.module, frame.line,
+                       frame.function);
   }
 }
 

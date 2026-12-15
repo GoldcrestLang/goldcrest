@@ -1,7 +1,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "wren.h"
+#include "wren.hpp"
 
 static void counterAllocate(WrenVM* vm)
 {

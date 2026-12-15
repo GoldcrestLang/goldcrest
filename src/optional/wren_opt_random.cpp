@@ -5,7 +5,7 @@
 #include <cstring>
 #include <ctime>
 
-#include "wren.h"
+#include "wren.hpp"
 #include "wren_vm.h"
 
 #include "wren_opt_random.wren.inc"

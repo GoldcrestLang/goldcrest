@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). What the version
 covers is the Wren language with its core library, and the embedding API in
-`wren.h`; the VM's own headers may change at any time.
+`wren.hpp`; the VM's own headers may change at any time.
 
 The fork starts from [wren-lang/wren][upstream] at [`99d2f0b8`][base], its main
 branch on 2025-11-19, with a git history of its own. The versions up to 0.4.0 are
@@ -14,20 +14,27 @@ upstream's, described in its own words and sections.
 
 ## [Unreleased]
 
-The VM moves to C++, and a script can no longer hang its host or use up its
-memory by recursing.
+The VM and its API move to C++, and a script can no longer hang its host or use
+up its memory by recursing.
 
 ### Added
 
 - `WrenConfiguration.interruptFn`, for a host to stop a script that never
   returns: the VM asks it every few thousand loop iterations and calls whether
   the script may go on.
+- An API for C++ in `wren.hpp`, in the namespace `wren`: a `Vm` and its `Handle`s
+  free themselves, the callbacks are `std::function`s, and a C++ function becomes
+  a foreign method with `method<"name", function>()`, which checks the arguments
+  and converts them and the answer.
+- `wrenGetFrameCount()` and `wrenGetFrame()`, for a foreign method to find out
+  which lines called it; `Vm::frames()` in C++.
 - A CMake build: `add_subdirectory()` gives the target `wren`.
 
 ### Changed
 
-- **Breaking:** the VM and its API in `wren.h` are C++26. Include `wren.h`
-  without `extern "C"`; a program in C can no longer link to the VM.
+- **Breaking:** the VM and its API are C++26, in one header: include `wren.hpp`,
+  without `extern "C"`, where it was `wren.h`. The functions in it are the same. A
+  program in C can no longer link to the VM.
 - Recursion without an end is the runtime error "Stack overflow.", at 65536
   calls in one fiber, where it used to take all the memory there is.
 - The stack trace of an error is cut to 20 calls from each end when it has more
@@ -35,7 +42,6 @@ memory by recursing.
 
 ### Removed
 
-- **Breaking:** `wren.hpp`. Include `wren.h` instead.
 - **Breaking:** the make, Visual Studio and Xcode projects and the amalgamated
   single-file build. Use the CMake build, or compile `src/vm` and `src/optional`.
 

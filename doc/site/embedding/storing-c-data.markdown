@@ -205,7 +205,7 @@ gets closed if the user forgets to and the GC cleans up the object.
 Over in the host, first we'll set up the VM:
 
 <pre class="snippet" data-lang="c">
-#include "wren.h"
+#include "wren.hpp"
 
 int main(int argc, const char* argv[])
 {
@@ -254,7 +254,7 @@ and finalize functions the VM should call. Allocation looks like:
 
 <pre class="snippet" data-lang="c">
 #include &lt;stdio.h>
-#include "wren.h"
+#include "wren.hpp"
 
 void fileAllocate(WrenVM* vm)
 {

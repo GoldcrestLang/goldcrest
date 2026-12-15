@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "wren.h"
+#include "wren.hpp"
 
 #include "benchmark.h"
 #include "call.h"

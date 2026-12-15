@@ -2,9 +2,7 @@ cmake_minimum_required(VERSION 4.0)
 project(wren LANGUAGES CXX)
 
 # The VM and its optional "random" and "meta" modules.
-#   wren            the library; its API is wren.h
-#   wren_internals  the same with the VM's own headers, for a host that has to
-#                   look inside
+# The API is src/include/wren.hpp.
 file(GLOB WREN_SOURCES CONFIGURE_DEPENDS src/vm/*.cpp src/optional/*.cpp)
 add_library(wren STATIC ${WREN_SOURCES})
 target_compile_features(wren PUBLIC cxx_std_26)
@@ -15,10 +13,6 @@ if(MSVC)
 else()
   target_compile_options(wren PRIVATE -Wall -Wextra -Wno-unused-parameter)
 endif()
-
-add_library(wren_internals INTERFACE)
-target_include_directories(wren_internals INTERFACE src/vm)
-target_link_libraries(wren_internals INTERFACE wren)
 
 if(NOT PROJECT_IS_TOP_LEVEL)
   return()
@@ -45,3 +39,9 @@ enable_testing()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME suite COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/util/test.py --app $<TARGET_FILE:wren_test>
   WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+
+# wren.hpp, from the host's side.
+add_executable(wren_hpp_test test/cpp/wren_hpp.cpp)
+target_link_libraries(wren_hpp_test PRIVATE wren)
+set_target_properties(wren_hpp_test PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+add_test(NAME wren_hpp COMMAND wren_hpp_test)

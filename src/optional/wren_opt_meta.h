@@ -2,7 +2,7 @@
 #define wren_opt_meta_h
 
 #include "wren_common.h"
-#include "wren.h"
+#include "wren.hpp"
 
 // This module defines the Meta class and its associated methods.
 #if WREN_OPT_META

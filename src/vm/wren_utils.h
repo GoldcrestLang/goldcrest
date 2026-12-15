@@ -7,7 +7,7 @@
 #include <type_traits>
 #include <utility>
 
-#include "wren.h"
+#include "wren.hpp"
 #include "wren_common.h"
 
 // Reusable data structures and other utility functions.

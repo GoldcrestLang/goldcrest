@@ -2,7 +2,7 @@
 #define wren_opt_random_h
 
 #include "wren_common.h"
-#include "wren.h"
+#include "wren.hpp"
 
 #if WREN_OPT_RANDOM
 

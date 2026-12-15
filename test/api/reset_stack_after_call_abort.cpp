@@ -1,7 +1,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "wren.h"
+#include "wren.hpp"
 
 int resetStackAfterCallAbortRunTests(WrenVM* vm)
 {

@@ -1,4 +1,4 @@
-#include "wren.h"
+#include "wren.hpp"
 
 WrenForeignMethodFn mapsBindMethod(const char* signature);
 void mapBindClass(

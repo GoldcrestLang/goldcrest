@@ -44,7 +44,23 @@ while (!adjectives.isDone) System.print(adjectives.call())
 A fork of [wren-lang/wren](https://github.com/wren-lang/wren) 0.4.0, made for
 [embedding](http://wren.io/embedding/) in C++. The language is the same;
 [CHANGELOG.md](CHANGELOG.md) says what is not. The library is `src/`, with
-`src/include/wren.h` as its API.
+`src/include/wren.hpp` as its API:
+
+```cpp
+double add(Counter& counter, double n) { return counter.total += n; }
+constexpr wren::Binding kCounter[] = {wren::method<"add", add>()};
+
+wren::Options options;
+options.host = &counter;
+options.write = [](std::string_view text) { std::cout << text; };
+
+wren::Vm vm(options);
+vm.bind("main", "Counter", kCounter);  // class Counter { foreign static add(n) }
+vm.interpret("main", source);
+
+const wren::Handle type = vm.variable("main", "Counter");
+if (vm.call(type, vm.method("reaches(_)"), 10)) done = vm.answer<bool>();
+```
 
 Building it and running the test suite takes CMake 4, a C++26 compiler and
 Python 3:

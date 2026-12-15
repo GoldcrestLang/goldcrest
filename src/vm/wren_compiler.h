@@ -1,7 +1,7 @@
 #ifndef wren_compiler_h
 #define wren_compiler_h
 
-#include "wren.h"
+#include "wren.hpp"
 #include "wren_value.h"
 
 struct Compiler;

@@ -1,7 +1,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "wren.h"
+#include "wren.hpp"
 #include "../test.h"
 
 int callWrenCallRootRunTests(WrenVM* vm)

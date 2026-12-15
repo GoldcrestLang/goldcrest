@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "wren.h"
+#include "wren.hpp"
 #include "wren_value.h"
 #include "wren_vm.h"
 

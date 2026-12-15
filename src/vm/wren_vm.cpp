@@ -3,7 +3,7 @@
 #include <new>
 #include <string_view>
 
-#include "wren.h"
+#include "wren.hpp"
 #include "wren_common.h"
 #include "wren_compiler.h"
 #include "wren_core.h"
@@ -1069,6 +1069,8 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
           break;
 
         case MethodType::Foreign:
+          // For wrenGetFrame().
+          STORE_FRAME();
           callForeign(vm, fiber, method->as.foreign, numArgs);
           if (fiber->hasError()) RUNTIME_ERROR();
           break;
@@ -1260,6 +1262,7 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
 
     CASE_CODE(FOREIGN_CONSTRUCT):
       ASSERT(stackStart[0].is<ObjClass>(), "'this' should be a class.");
+      STORE_FRAME();
       createForeign(vm, fiber, stackStart);
       if (fiber->hasError()) RUNTIME_ERROR();
       DISPATCH();
@@ -1920,6 +1923,35 @@ void wrenAbortFiber(WrenVM* vm, int slot)
 {
   validateApiSlot(vm, slot);
   vm->fiber->error = vm->apiStack[slot];
+}
+
+int wrenGetFrameCount(WrenVM* vm)
+{
+  return vm->fiber == nullptr ? 0 : vm->fiber->numFrames;
+}
+
+bool wrenGetFrame(WrenVM* vm, int index, WrenFrame* frame)
+{
+  ASSERT(index >= 0 && index < wrenGetFrameCount(vm), "No such frame.");
+
+  const CallFrame& call = vm->fiber->frames[vm->fiber->numFrames - 1 - index];
+  const ObjFn* fn = call.closure->fn;
+
+  // The stubs wrenCall() uses have no module.
+  if (fn->module == nullptr) return false;
+
+  // The core module has no name. Which part of it is written in C++ and which in
+  // Wren is an implementation detail.
+  if (fn->module->name == nullptr) return false;
+
+  // -1 because IP has advanced past the instruction that it just executed.
+  int instruction = static_cast<int>(call.ip - fn->code.data) - 1;
+  if (instruction < 0) instruction = 0;
+
+  frame->module = fn->module->name->value;
+  frame->function = fn->debug->name.get();
+  frame->line = fn->debug->sourceLines[instruction];
+  return true;
 }
 
 void* wrenGetUserData(WrenVM* vm)

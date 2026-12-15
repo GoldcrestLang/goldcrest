@@ -1,7 +1,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "wren.h"
+#include "wren.hpp"
 
 static void api(WrenVM *vm) {
   // Grow the slot array. This should trigger the stack to be moved.

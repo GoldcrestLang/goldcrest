@@ -1,8 +1,58 @@
-#ifndef wren_h
-#define wren_h
+#ifndef wren_hpp
+#define wren_hpp
 
-#include <cstdarg>
+// Wren for a host in C++: a VM that frees itself, calls into Wren, and C++
+// functions a script can call. All of that is in the namespace wren, the second
+// half of this file. The first half is what it is built on: the VM's own
+// functions, named wren...(), for what the second half does not have. The two can
+// be mixed.
+//
+//   double add(Counter& counter, double n) { return counter.total += n; }
+//
+//   constexpr wren::Binding kCounter[] = {wren::method<"add", add>()};
+//
+//   wren::Options options;
+//   options.host = &counter;
+//   options.write = [](std::string_view text) { std::cout << text; };
+//   options.error = [](const wren::Error& error) { ... };
+//
+//   wren::Vm vm(options);
+//   vm.bind("main", "Counter", kCounter);
+//   vm.interpret("main", R"(
+//     class Counter {
+//       foreign static add(n)
+//       static reaches(limit) { add(0) >= limit }
+//     }
+//   )");
+//
+//   const wren::Handle counter = vm.variable("main", "Counter");
+//   const wren::Handle reaches = vm.method("reaches(_)");
+//   if (vm.call(counter, reaches, 10)) ... vm.answer<bool>() ...
+//
+// Foreign classes and maps are for the VM's own functions.
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <concepts>
+#include <cstddef>
 #include <cstdlib>
+#include <exception>
+#include <expected>
+#include <functional>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+// The VM's own functions -----------------------------------------------------
 
 // The Wren semantic version number components.
 #define WREN_VERSION_MAJOR 0
@@ -79,7 +129,7 @@ struct WrenLoadModuleResult;
 // is handed back to you in this callback, so that you can free memory if appropriate.
 using WrenLoadModuleCompleteFn = void (*)(WrenVM* vm, const char* name, struct WrenLoadModuleResult result);
 
-// The result of a loadModuleFn call. 
+// The result of a loadModuleFn call.
 // [source] is the source code for the module, or nullptr if the module is not found.
 // [onComplete] an optional callback that will be called once Wren is done with the result.
 struct WrenLoadModuleResult
@@ -198,7 +248,7 @@ struct WrenConfiguration
   // embedder to physically locate and read the source code for a module. The
   // first time an import appears, Wren will call this and pass in the name of
   // the module being imported. The method will return a result, which contains
-  // the source code for that module. Memory for the source is owned by the 
+  // the source code for that module. Memory for the source is owned by the
   // host application, and can be freed using the onComplete callback.
   //
   // This will only be called once for any given module name. Wren caches the
@@ -312,8 +362,20 @@ enum WrenType
   WREN_TYPE_NULL,
   WREN_TYPE_STRING,
 
-  // The object is of a type that isn't accessible by the C API.
+  // The object is of a type that isn't accessible to the host.
   WREN_TYPE_UNKNOWN
+};
+
+// A call that is running, as [wrenGetFrame] describes it.
+struct WrenFrame
+{
+  // The resolved name of the module the code is in, and the method or function,
+  // as a stack trace names it. Both are the VM's, and good while the call runs.
+  const char* module;
+  const char* function;
+
+  // The line it is on: for all but the innermost, where it called the next one.
+  int line;
 };
 
 // Get the current wren version number.
@@ -390,7 +452,7 @@ WREN_API void wrenReleaseHandle(WrenVM* vm, WrenHandle* handle);
 //
 // While Wren is dynamically typed, C is not. This means the C interface has to
 // support the various types of primitive values a Wren variable can hold: bool,
-// double, string, etc. If we supported this for every operation in the C API,
+// double, string, etc. If we supported this for every operation here,
 // there would be a combinatorial explosion of functions, like "get a
 // double-valued element from a list", "insert a string key and double value
 // into a map", etc.
@@ -517,8 +579,8 @@ WREN_API int wrenGetListCount(WrenVM* vm, int slot);
 // [elementSlot].
 WREN_API void wrenGetListElement(WrenVM* vm, int listSlot, int index, int elementSlot);
 
-// Sets the value stored at [index] in the list at [listSlot], 
-// to the value from [elementSlot]. 
+// Sets the value stored at [index] in the list at [listSlot],
+// to the value from [elementSlot].
 WREN_API void wrenSetListElement(WrenVM* vm, int listSlot, int index, int elementSlot);
 
 // Takes the value stored at [elementSlot] and inserts it into the list stored
@@ -553,8 +615,8 @@ WREN_API void wrenRemoveMapValue(WrenVM* vm, int mapSlot, int keySlot,
 WREN_API void wrenGetVariable(WrenVM* vm, const char* module, const char* name,
                      int slot);
 
-// Looks up the top level variable with [name] in resolved [module], 
-// returns false if not found. The module must be imported at the time, 
+// Looks up the top level variable with [name] in resolved [module],
+// returns false if not found. The module must be imported at the time,
 // use wrenHasModule to ensure that before calling.
 WREN_API bool wrenHasVariable(WrenVM* vm, const char* module, const char* name);
 
@@ -565,10 +627,565 @@ WREN_API bool wrenHasModule(WrenVM* vm, const char* module);
 // runtime error object.
 WREN_API void wrenAbortFiber(WrenVM* vm, int slot);
 
+// Returns the number of calls running in the current fiber, for a foreign method
+// to find out who called it. Zero when nothing runs.
+WREN_API int wrenGetFrameCount(WrenVM* vm);
+
+// Describes a running call in [frame]: 0 is the innermost, the one that called
+// the foreign method, and the last is the one the fiber began with.
+//
+// Returns `false`, and leaves [frame] as it is, for a call that a script's author
+// has no source of: the core library's, or the one wrenCall() makes.
+WREN_API bool wrenGetFrame(WrenVM* vm, int index, WrenFrame* frame);
+
 // Returns the user data associated with the WrenVM.
 WREN_API void* wrenGetUserData(WrenVM* vm);
 
 // Sets user data associated with the WrenVM.
 WREN_API void wrenSetUserData(WrenVM* vm, void* userData);
+
+// The C++ API -----------------------------------------------------------------
+
+namespace wren
+{
+
+// A string with the zero at its end that the VM's functions want.
+class CString
+{
+ public:
+  CString(const char* text) : text_(text) {}
+  CString(const std::string& text) : text_(text.c_str()) {}
+
+  operator const char*() const { return text_; }
+
+ private:
+  const char* text_;
+};
+
+struct ReleaseHandle
+{
+  WrenVM* vm = nullptr;
+
+  void operator()(WrenHandle* handle) const { wrenReleaseHandle(vm, handle); }
+};
+
+// A value or a method the VM keeps for the host; given back when this goes. It
+// must not outlive its VM: declare it after.
+using Handle = std::unique_ptr<WrenHandle, ReleaseHandle>;
+
+// A call that is running: see [Vm::frames].
+struct Frame
+{
+  std::string_view module;
+
+  // The method or function, as a stack trace names it.
+  std::string_view function;
+
+  int line;
+};
+
+// What a script did wrong. [WrenErrorFn] says which parts the types have, and in
+// which order they come.
+struct Error
+{
+  WrenErrorType type;
+  std::string_view module;
+  int line;
+  std::string_view message;
+};
+
+using Clock = std::chrono::steady_clock;
+
+// Slots -----------------------------------------------------------------------
+
+// The C++ types a slot is read as or set from. In a foreign method, slot 0 is
+// the receiver and then the answer; the arguments start at slot 1.
+
+// The list in a slot, read an element at a time through a slot after the ones in
+// use. Good for as long as the slot is.
+class List
+{
+ public:
+  List(WrenVM* vm, int slot)
+    : vm_(vm), slot_(slot), element_(wrenGetSlotCount(vm)) {}
+
+  int size() const { return wrenGetListCount(vm_, slot_); }
+
+  // Element [index], which must be there, if it is a [T].
+  template <typename T>
+  std::optional<T> at(int index) const;
+
+ private:
+  WrenVM* vm_;
+  int slot_;
+  int element_;
+};
+
+template <typename T>
+inline constexpr bool kIsOptional = false;
+template <typename T>
+inline constexpr bool kIsOptional<std::optional<T>> = true;
+
+// Whether [slot] holds a [T]:
+//
+// - A number. NaN is none, as it is what a script gets by mistake and what C++
+//   rarely expects; nor is a number that an integer type has no room for.
+// - A bool, a string as std::string_view, or a List.
+// - A Handle: whatever is there.
+// - An optional of those, where null is nullopt.
+template <typename T>
+bool holds(WrenVM* vm, int slot)
+{
+  if constexpr (kIsOptional<T>)
+  {
+    return wrenGetSlotType(vm, slot) == WREN_TYPE_NULL ||
+           holds<typename T::value_type>(vm, slot);
+  }
+  else if constexpr (std::same_as<T, bool>)
+  {
+    return wrenGetSlotType(vm, slot) == WREN_TYPE_BOOL;
+  }
+  else if constexpr (std::is_arithmetic_v<T>)
+  {
+    if (wrenGetSlotType(vm, slot) != WREN_TYPE_NUM) return false;
+    const double value = wrenGetSlotDouble(vm, slot);
+    if constexpr (std::floating_point<T>)
+    {
+      return !std::isnan(value);
+    }
+    else
+    {
+      static_assert(sizeof(T) <= 4, "A double does not have every value of a "
+                                    "wider integer: take a double.");
+      using Limits = std::numeric_limits<T>;
+      return value > static_cast<double>(Limits::min()) - 1.0 &&
+             value < static_cast<double>(Limits::max()) + 1.0;
+    }
+  }
+  else if constexpr (std::same_as<T, std::string_view>)
+  {
+    return wrenGetSlotType(vm, slot) == WREN_TYPE_STRING;
+  }
+  else if constexpr (std::same_as<T, List>)
+  {
+    return wrenGetSlotType(vm, slot) == WREN_TYPE_LIST;
+  }
+  else if constexpr (std::same_as<T, Handle>)
+  {
+    return true;
+  }
+  else
+  {
+    static_assert(false, "A slot is not read as this type.");
+  }
+}
+
+// The [T] in [slot], which holds one. An integer drops the fraction. A string is
+// good for as long as Wren keeps it: an argument, until the method returns.
+template <typename T>
+T get(WrenVM* vm, int slot)
+{
+  if constexpr (kIsOptional<T>)
+  {
+    if (wrenGetSlotType(vm, slot) == WREN_TYPE_NULL) return std::nullopt;
+    return get<typename T::value_type>(vm, slot);
+  }
+  else if constexpr (std::same_as<T, bool>)
+  {
+    return wrenGetSlotBool(vm, slot);
+  }
+  else if constexpr (std::same_as<T, std::string_view>)
+  {
+    int length = 0;
+    const char* bytes = wrenGetSlotBytes(vm, slot, &length);
+    return {bytes, static_cast<std::size_t>(length)};
+  }
+  else if constexpr (std::same_as<T, List>)
+  {
+    return List(vm, slot);
+  }
+  else if constexpr (std::same_as<T, Handle>)
+  {
+    return Handle(wrenGetSlotHandle(vm, slot), {vm});
+  }
+  else
+  {
+    return static_cast<T>(wrenGetSlotDouble(vm, slot));
+  }
+}
+
+// Sets [slot] to a number, a bool, a string, what a Handle keeps, an optional of
+// those, or any range of them as a list. The elements of a list pass through the
+// slots after [slot].
+template <typename T>
+void put(WrenVM* vm, int slot, const T& value)
+{
+  if constexpr (std::same_as<T, Handle>)
+  {
+    wrenSetSlotHandle(vm, slot, value.get());
+  }
+  else if constexpr (kIsOptional<T>)
+  {
+    if (value) put(vm, slot, *value);
+    else wrenSetSlotNull(vm, slot);
+  }
+  else if constexpr (std::same_as<T, bool>)
+  {
+    wrenSetSlotBool(vm, slot, value);
+  }
+  else if constexpr (std::is_arithmetic_v<T>)
+  {
+    wrenSetSlotDouble(vm, slot, static_cast<double>(value));
+  }
+  else if constexpr (std::convertible_to<const T&, std::string_view>)
+  {
+    const std::string_view text = value;
+    wrenSetSlotBytes(vm, slot, text.data(), text.size());
+  }
+  else if constexpr (std::ranges::input_range<const T&>)
+  {
+    wrenEnsureSlots(vm, slot + 2);
+    wrenSetSlotNewList(vm, slot);
+    for (const auto& element : value)
+    {
+      put(vm, slot + 1, element);
+      wrenInsertInList(vm, slot, -1, slot + 1);
+    }
+  }
+  else
+  {
+    static_assert(false, "A slot is not set from this type.");
+  }
+}
+
+template <typename T>
+std::optional<T> List::at(int index) const
+{
+  wrenEnsureSlots(vm_, element_ + 1);
+  wrenGetListElement(vm_, slot_, index, element_);
+  if (!holds<T>(vm_, element_)) return std::nullopt;
+  return get<T>(vm_, element_);
+}
+
+// Ends the running foreign method with a runtime error.
+inline void abortFiber(WrenVM* vm, std::string_view message)
+{
+  wrenSetSlotBytes(vm, 0, message.data(), message.size());
+  wrenAbortFiber(vm, 0);
+}
+
+// Functions a script can call -------------------------------------------------
+
+// A foreign static method: its signature, as Wren spells it, and what runs it.
+struct Binding
+{
+  const char* signature;
+  WrenForeignMethodFn fn;
+};
+
+// What a Vm is made with.
+struct Options
+{
+  // The object that bound functions take as their first parameter, if they do.
+  // It must be of the very type they name.
+  void* host = nullptr;
+
+  // Displays the text of System.print() and the like. It comes in pieces: the
+  // end of a line is one of its own.
+  std::function<void(std::string_view text)> write;
+
+  std::function<void(const Error& error)> error;
+
+  // The source of the module that a script imports, or nullopt if there is none.
+  // "random" and "meta" are Wren's own when this does not know them.
+  std::function<std::optional<std::string>(std::string_view name)> load;
+
+  // Asked every so often while a script runs, with how long it has been running
+  // for: since interpret() or call(), or the last restartClock(). A message stops
+  // the script with it as the runtime error. This must not call into the VM.
+  std::function<std::optional<std::string>(Clock::duration running)> interrupt;
+
+  // The rest: memory, how module names are resolved, foreign classes. The Vm sets
+  // what the members above stand for, the foreign methods and the user data.
+  WrenConfiguration configuration = []
+  {
+    WrenConfiguration defaults;
+    wrenInitConfiguration(&defaults);
+    return defaults;
+  }();
+};
+
+namespace detail
+{
+
+// What a Vm's user data is.
+struct State
+{
+  struct Class
+  {
+    std::string module;
+    std::string name;
+    std::span<const Binding> methods;
+  };
+
+  Options options;
+  std::vector<Class> classes = {};
+  Clock::time_point began = Clock::now();
+  std::string interruption = {};
+
+  static State& of(WrenVM* vm)
+  {
+    return *static_cast<State*>(wrenGetUserData(vm));
+  }
+};
+
+}  // namespace detail
+
+// The host of a VM that a Vm owns, for a WrenForeignMethodFn.
+template <typename Host>
+Host& host(WrenVM* vm)
+{
+  return *static_cast<Host*>(detail::State::of(vm).options.host);
+}
+
+namespace detail
+{
+
+template <typename T>
+inline constexpr bool kIsExpected = false;
+template <typename T, typename E>
+inline constexpr bool kIsExpected<std::expected<T, E>> = true;
+
+template <typename T>
+constexpr const char* nameOf()
+{
+  if constexpr (kIsOptional<T>) return nameOf<typename T::value_type>();
+  else if constexpr (std::same_as<T, bool>) return "a bool";
+  else if constexpr (std::same_as<T, std::string_view>) return "a string";
+  else if constexpr (std::same_as<T, List>) return "a list";
+  else return "a number";
+}
+
+// Sets slot 0 to what [run] returns.
+template <typename Run>
+void answer(WrenVM* vm, Run run)
+{
+  using T = std::invoke_result_t<Run>;
+  if constexpr (std::is_void_v<T>)
+  {
+    run();
+    wrenSetSlotNull(vm, 0);
+  }
+  else if constexpr (kIsExpected<T>)
+  {
+    const T result = run();
+    if (!result) return abortFiber(vm, result.error());
+    answer(vm, [&]() -> decltype(auto) { return *result; });
+  }
+  else
+  {
+    put(vm, 0, run());
+  }
+}
+
+// A method's name as a template argument.
+template <std::size_t N>
+struct Name
+{
+  char text[N];
+
+  consteval Name(const char (&name)[N]) { std::ranges::copy(name, text); }
+};
+
+// "name(_,_)", or the name alone for a getter.
+template <Name kName, std::size_t kArity, bool kGetter>
+inline constexpr auto kSignature = []
+{
+  constexpr std::size_t length = sizeof(kName.text) - 1;
+  std::array<char, length + (kGetter ? 0 : 2 + 2 * kArity) + 1> out{};
+  char* at = std::ranges::copy_n(kName.text, length, out.data()).out;
+  if (!kGetter)
+  {
+    *at++ = '(';
+    for (std::size_t i = 0; i < kArity; i++)
+    {
+      if (i > 0) *at++ = ',';
+      *at++ = '_';
+    }
+    *at++ = ')';
+  }
+  return out;
+}();
+
+// Whether argument [index] is a [T]. If not, that is the error.
+template <typename T>
+bool check(WrenVM* vm, const char* name, int index)
+{
+  if (holds<T>(vm, index)) return true;
+  abortFiber(vm, std::string(name) + ": argument " + std::to_string(index) +
+                     " must be " + nameOf<T>());
+  return false;
+}
+
+// The foreign method that runs [kFn]. [Host] is void if that takes none.
+template <Name kName, auto kFn, typename Host, typename... Args>
+void call(WrenVM* vm)
+{
+  [&]<std::size_t... I>(std::index_sequence<I...>)
+  {
+    if (!(check<Args>(vm, kName.text, static_cast<int>(I + 1)) && ...)) return;
+
+    // The interpreter is not made for an exception to pass through it.
+    try
+    {
+      answer(vm, [&]() -> decltype(auto)
+      {
+        if constexpr (std::is_void_v<Host>)
+        {
+          return kFn(get<Args>(vm, static_cast<int>(I + 1))...);
+        }
+        else
+        {
+          return kFn(host<Host>(vm), get<Args>(vm, static_cast<int>(I + 1))...);
+        }
+      });
+    }
+    catch (const std::exception& error)
+    {
+      abortFiber(vm, std::string(kName.text) + ": " + error.what());
+    }
+  }(std::index_sequence_for<Args...>{});
+}
+
+template <Name kName, auto kFn, bool kGetter, typename Host, typename... Args>
+constexpr Binding bind()
+{
+  static_assert(!kGetter || sizeof...(Args) == 0, "A getter has no arguments.");
+  return {kSignature<kName, sizeof...(Args), kGetter>.data(),
+          call<kName, kFn, Host, Args...>};
+}
+
+template <Name kName, auto kFn, bool kGetter,
+          typename R, typename Host, typename... Args>
+constexpr Binding bind(R (*)(Host&, Args...))
+{
+  return bind<kName, kFn, kGetter, Host, Args...>();
+}
+
+template <Name kName, auto kFn, bool kGetter, typename R, typename... Args>
+  requires(!std::is_reference_v<Args> && ...)
+constexpr Binding bind(R (*)(Args...))
+{
+  return bind<kName, kFn, kGetter, void, Args...>();
+}
+
+}  // namespace detail
+
+// Binds the function [kFn] as `foreign static name(_,_)`: what the method takes,
+// its checks and its answer come from the function's type.
+//
+// The first parameter may be a reference to the host. The others are the method's
+// arguments, of the types holds() knows. With an argument of another type the
+// function is not called and the fiber is aborted.
+//
+// What it returns goes back to Wren as put() has it, void as null. If it returns
+// a std::expected with an error, or throws, that aborts the fiber.
+template <detail::Name kName, auto kFn>
+constexpr Binding method()
+{
+  return detail::bind<kName, kFn, false>(kFn);
+}
+
+// The same for `foreign static name`.
+template <detail::Name kName, auto kFn>
+constexpr Binding getter()
+{
+  return detail::bind<kName, kFn, true>(kFn);
+}
+
+// The VM ----------------------------------------------------------------------
+
+class Vm
+{
+ public:
+  explicit Vm(Options options);
+
+  // For the VM's own functions.
+  WrenVM* get() const { return vm_.get(); }
+
+  // Makes [methods] the foreign static methods of a class, for when a script
+  // declares it. They must outlive the VM.
+  void bind(std::string module, std::string className,
+            std::span<const Binding> methods);
+
+  // Runs [source] as (more of) a module. `false` if it does not compile or ends
+  // with an error, after that was reported.
+  bool interpret(CString module, CString source);
+
+  bool hasVariable(CString module, CString name) const;
+
+  // A top-level variable of a module, which must be there. A class is one.
+  Handle variable(CString module, CString name);
+
+  // A method for call(), as Wren spells it: "tick(_)", or "idle" for a getter.
+  Handle method(CString signature);
+
+  // Calls [method] on [receiver], with an argument for each of its parameters.
+  // `false` if that ends with an error, after it was reported. Not for a function
+  // that Wren called.
+  template <typename... Args>
+  bool call(const Handle& receiver, const Handle& method, const Args&... args)
+  {
+    restartClock();
+    wrenEnsureSlots(get(), 1 + static_cast<int>(sizeof...(Args)));
+    put(get(), 0, receiver);
+    [[maybe_unused]] int slot = 1;
+    (put(get(), slot++, args), ...);
+    return wrenCall(get(), method.get()) == WREN_RESULT_SUCCESS;
+  }
+
+  // What the last call() returned, if it is a [T]. Only after one that worked; a
+  // string is good until the next.
+  template <typename T>
+  std::optional<T> answer() const
+  {
+    if (!holds<T>(get(), 0)) return std::nullopt;
+    return wren::get<T>(get(), 0);
+  }
+
+  // The calls running in the current fiber, the innermost first, as Frames: for a
+  // bound function to find out who called it. Those of the core library are left
+  // out. The view is good until the function returns.
+  auto frames() const
+  {
+    const auto frameAt = [vm = get()](int index) -> std::optional<Frame>
+    {
+      WrenFrame frame;
+      if (!wrenGetFrame(vm, index, &frame)) return std::nullopt;
+      return Frame{frame.module, frame.function, frame.line};
+    };
+    return std::views::iota(0, wrenGetFrameCount(get())) |
+           std::views::transform(frameAt) |
+           std::views::filter([](const auto& frame) { return frame.has_value(); }) |
+           std::views::transform([](const auto& frame) { return *frame; });
+  }
+
+  // For [Options::interrupt]: a script that got somewhere starts anew, and time
+  // the host spent does not count.
+  void restartClock() { state_->began = Clock::now(); }
+  void leaveOut(Clock::duration time) { state_->began += time; }
+
+ private:
+  struct Free
+  {
+    void operator()(WrenVM* vm) const { wrenFreeVM(vm); }
+  };
+
+  // The VM's callbacks use it until the VM is gone.
+  std::unique_ptr<detail::State> state_;
+  std::unique_ptr<WrenVM, Free> vm_;
+};
+
+}  // namespace wren
 
 #endif

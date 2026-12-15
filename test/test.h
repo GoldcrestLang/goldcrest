@@ -4,7 +4,7 @@
 
 #include <cstdio>
 #include <cstring>
-#include "wren.h"
+#include "wren.hpp"
 
 // Exit codes used by the wren binaries, following the BSD standard
 //

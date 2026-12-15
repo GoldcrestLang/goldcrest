@@ -1,3 +1,3 @@
-#include "wren.h"
+#include "wren.hpp"
 
 WrenForeignMethodFn listsBindMethod(const char* signature);

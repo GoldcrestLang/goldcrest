@@ -1,58 +1,65 @@
-//For more details, visit https://wren.io/embedding/
+// A host that runs a script, hands it a C++ function and calls into it.
+// For more, see wren.hpp.
 
 #include <cstdio>
-#include "wren.h"
+#include <string>
 
-static void writeFn(WrenVM* vm, const char* text)
+#include "wren.hpp"
+
+static std::string greet(std::string_view name)
 {
-  printf("%s", text);
+  return "Hello, " + std::string(name) + "!";
 }
 
-void errorFn(WrenVM* vm, WrenErrorType errorType,
-             const char* module, const int line,
-             const char* msg)
+static constexpr wren::Binding kHost[] = {wren::method<"greet", greet>()};
+
+static constexpr const char* kScript = R"(
+class Host {
+  foreign static greet(name)
+}
+
+class Script {
+  static double(n) { n * 2 }
+}
+
+System.print(Host.greet("Wren"))
+)";
+
+static void report(const wren::Error& error)
 {
-  switch (errorType)
+  const std::string module(error.module);
+  const std::string message(error.message);
+  switch (error.type)
   {
     case WREN_ERROR_COMPILE:
-    {
-      printf("[%s line %d] [Error] %s\n", module, line, msg);
-    } break;
-    case WREN_ERROR_STACK_TRACE:
-    {
-      printf("[%s line %d] in %s\n", module, line, msg);
-    } break;
+      printf("[%s line %d] [Error] %s\n", module.c_str(), error.line,
+             message.c_str());
+      break;
     case WREN_ERROR_RUNTIME:
-    {
-      printf("[Runtime Error] %s\n", msg);
-    } break;
+      printf("[Runtime Error] %s\n", message.c_str());
+      break;
+    case WREN_ERROR_STACK_TRACE:
+      printf("[%s line %d] in %s\n", module.c_str(), error.line,
+             message.c_str());
+      break;
   }
 }
 
 int main()
 {
-
-  WrenConfiguration config;
-  wrenInitConfiguration(&config);
-    config.writeFn = &writeFn;
-    config.errorFn = &errorFn;
-  WrenVM* vm = wrenNewVM(&config);
-
-  const char* module = "main";
-  const char* script = "System.print(\"I am running in a VM!\")";
-
-  WrenInterpretResult result = wrenInterpret(vm, module, script);
-
-  switch (result)
+  wren::Options options;
+  options.write = [](std::string_view text)
   {
-    case WREN_RESULT_COMPILE_ERROR:
-      { printf("Compile Error!\n"); } break;
-    case WREN_RESULT_RUNTIME_ERROR:
-      { printf("Runtime Error!\n"); } break;
-    case WREN_RESULT_SUCCESS:
-      { printf("Success!\n"); } break;
-  }
+    fwrite(text.data(), 1, text.size(), stdout);
+  };
+  options.error = report;
 
-  wrenFreeVM(vm);
+  wren::Vm vm(options);
+  vm.bind("main", "Host", kHost);
+  if (!vm.interpret("main", kScript)) return 1;
 
+  const wren::Handle script = vm.variable("main", "Script");
+  if (!vm.call(script, vm.method("double(_)"), 21)) return 1;
+  printf("%g\n", vm.answer<double>().value_or(0.0));
+  return 0;
 }
