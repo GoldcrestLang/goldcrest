@@ -8,6 +8,7 @@
 #include "wren_compiler.h"
 #include "wren_core.h"
 #include "wren_debug.h"
+#include "wren_hints.h"
 #include "wren_primitive.h"
 #include "wren_vm.h"
 
@@ -428,11 +429,14 @@ static void runtimeError(WrenVM* vm)
 }
 
 // Aborts the current fiber with an appropriate method not found error for a
-// method with [symbol] on [classObj].
-static void methodNotFound(WrenVM* vm, ObjClass* classObj, int symbol)
+// method with [symbol] on [classObj], called on [receiver].
+static void methodNotFound(WrenVM* vm, ObjClass* classObj, Value receiver,
+                           int symbol)
 {
-  vm->fiber->error = wrenStringFormat(vm, "{} does not implement '{}'.",
-      classObj->name, vm->methodNames[symbol]);
+  std::string_view signature = vm->methodNames[symbol]->text();
+  vm->fiber->error = wrenStringFormat(vm, "{} does not implement '{}'.{}",
+      classObj->name, signature,
+      wrenMethodHint(vm, classObj, receiver, signature).text());
 }
 
 // Looks up the previously loaded module with [name].
@@ -769,8 +773,9 @@ static Value getModuleVariable(WrenVM* vm, ObjModule* module,
 
   // It's a runtime error if the imported variable does not exist.
   vm->fiber->error = wrenStringFormat(vm,
-      "Could not find a variable named '{}' in module '{}'.",
-      variableName, module->name);
+      "Could not find a variable named '{}' in module '{}'.{}",
+      variableName, module->name,
+      wrenVariableHint(vm, module, variableName.as<ObjString>()->text()).text());
   return NULL_VAL;
 }
 
@@ -1040,7 +1045,7 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
       if (symbol >= classObj->methods.count ||
           (method = &classObj->methods[symbol])->type == MethodType::None)
       {
-        methodNotFound(vm, classObj, symbol);
+        methodNotFound(vm, classObj, args[0], symbol);
         RUNTIME_ERROR();
       }
 

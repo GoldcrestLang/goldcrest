@@ -1,1 +1,1 @@
-[1, 2, 3].each("string") // expect runtime error: String does not implement 'call(_)'.
+[1, 2, 3].each("string") // expect runtime error: String does not implement 'call(_)'. It is not a function.

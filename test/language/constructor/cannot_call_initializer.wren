@@ -5,4 +5,4 @@ class Foo {
 }
 
 var foo = Foo.new() // expect: ok
-foo.new() // expect runtime error: Foo does not implement 'new()'.
+foo.new() // expect runtime error: Foo does not implement 'new()'. The class Foo does.

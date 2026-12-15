@@ -393,10 +393,93 @@ static void testCalls()
   check(std::ranges::empty(vm.frames()), "and there are none after it");
 }
 
+// Misspelled names ------------------------------------------------------------
+
+static void testNearest()
+{
+  const std::array<std::string_view, 6> names{"width", "height", "title",
+                                              "heights", "x", "left_"};
+  const auto nearest = [&](std::string_view name)
+  {
+    return wren::nearest(name, names);
+  };
+  check(nearest("widht") == "width", "two letters swapped");
+  check(nearest("tittle") == "title", "a letter too many");
+  check(nearest("hight") == "height", "one missing");
+  check(nearest("Width") == "width", "the wrong case");
+  check(nearest("hegiht") == "height", "the nearest of two");
+  check(nearest("y").empty(), "nothing is like a short name");
+  check(nearest("left").empty(), "a private name");
+  check(nearest("colour").empty(), "nothing like it");
+  check(nearest("").empty(), "no name");
+  check(nearest(std::string(1000, 'w')).empty(), "a long one");
+  check(wren::nearest("width", {}).empty(), "nothing to choose from");
+}
+
+// What the only error of [source] says after "not defined.".
+static std::string hint(const char* source)
+{
+  std::vector<std::string> errors;
+  wren::Vm vm({
+      .error = [&](const wren::Error& error)
+      {
+        errors.emplace_back(error.message);
+      },
+      .load = [](std::string_view name) -> std::optional<std::string>
+      {
+        if (name == "shapes")
+        {
+          return "class Shape {}\nclass Square is Shape {\n"
+                 "  static side { 1 }\n}";
+        }
+        if (name == "app") return "import \"shapes\" for Square\nvar Size = 1";
+        return std::nullopt;
+      },
+  });
+  check(vm.interpret("main", "var Window = 1\nimport \"app\""), "the modules");
+  check(errors.empty() && !vm.interpret("main", source), "an unknown variable");
+
+  if (errors.size() != 1) return "not one error";
+  const std::string before = "not defined.";
+  const std::size_t at = errors[0].find(before);
+  return at == std::string::npos ? errors[0]
+                                 : errors[0].substr(at + before.size());
+}
+
+static void testVariableHints()
+{
+  check(hint("Windwo.abs") == " Did you mean 'Window'?", "a variable");
+  check(hint("var Height = 1\nHieght.abs") == " Did you mean 'Height'?",
+        "one of the same source");
+  check(hint("Hieght.abs\nvar Height = 1") == " Did you mean 'Height'?",
+        "one from further down");
+  check(hint("var canvas = Canvas.new()").empty(),
+        "not a variable for a class");
+  check(hint("system.print(1)") == " Did you mean 'System'?",
+        "but a class for a variable");
+  check(hint("Sytem.print(1)") == " Did you mean 'System'?",
+        "a class of the core library");
+  check(hint("Fn.new {\n  var step = 1\n  stpe.abs\n}") ==
+            " Did you mean 'step'?",
+        "a local variable");
+  check(hint("Fn.new {|step|\n  Fn.new { stpe.abs }\n}") ==
+            " Did you mean 'step'?",
+        "one from outside");
+  check(hint("Fn.new {\n  if (true) {\n    var step = 1\n  }\n  stpe.abs\n}")
+            .empty(),
+        "not one that is gone");
+  check(hint("Square.side") == " Did you forget to import it from \"shapes\"?",
+        "a class of another module, where it is defined");
+  check(hint("Size.abs").empty(), "only a class");
+  check(hint("Unheard.of").empty(), "nothing to say");
+}
+
 int main()
 {
   testBinding();
   testCalls();
+  testNearest();
+  testVariableHints();
   if (failures > 0) return 1;
   printf("wren_hpp: ok\n");
   return 0;

@@ -1103,6 +1103,12 @@ constexpr Binding getter()
   return detail::bind<kName, kFn, true>(kFn);
 }
 
+// The one of [names] that [name] is most likely a misspelling of, for a message
+// about a name that is not known; empty if none is like it. The VM's own errors
+// find their suggestions the same way.
+std::string_view nearest(std::string_view name,
+                         std::span<const std::string_view> names);
+
 // The VM ----------------------------------------------------------------------
 
 class Vm

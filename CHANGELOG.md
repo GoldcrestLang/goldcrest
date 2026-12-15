@@ -19,6 +19,13 @@ up its memory by recursing.
 
 ### Added
 
+- Errors about a name that does not exist say which one was probably meant:
+  "List does not implement 'cout'. Did you mean 'count'?" They also list the
+  methods with the same name and other parameters, and tell when the method is
+  one of the class and not of its instances, when a method of a class uses a
+  lowercase variable of the module, and when a class of another module is not
+  imported. A script sees the longer text in `Fiber.error`.
+- `wren::nearest()`, for a host to suggest a name the same way.
 - Named arguments: `Window.new("Help", width: 400, height: 300)`. They come last
   and are a single argument, a map:
   `Window.new("Help", {"width": 400, "height": 300})`. Any method that takes a map

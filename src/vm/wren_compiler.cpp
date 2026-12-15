@@ -2,12 +2,12 @@
 #include <array>
 #include <cerrno>
 #include <cstdlib>
-#include <format>
 #include <string_view>
 #include <utility>
 
 #include "wren_common.h"
 #include "wren_compiler.h"
+#include "wren_hints.h"
 #include "wren_vm.h"
 
 #if WREN_DEBUG_DUMP_COMPILED_CODE
@@ -155,6 +155,14 @@ struct Token
   Value value = UNDEFINED_VAL;
 };
 
+// A module variable, and the local variable its name may be a misspelling of.
+// That points into the source code.
+struct NearLocal
+{
+  int symbol;
+  std::string_view name;
+};
+
 struct Parser
 {
   WrenVM* vm;
@@ -199,6 +207,10 @@ struct Parser
   int parens[MAX_INTERPOLATION_NESTING];
   int numParens = 0;
 
+  // The local variables near in name to a module variable used before there was
+  // one, for the error if there never is.
+  Buffer<NearLocal> nearLocals;
+
   // Whether compile errors should be printed to stderr or discarded.
   bool printErrors;
 
@@ -207,7 +219,7 @@ struct Parser
 
   Parser(WrenVM* vm, ObjModule* module, const char* source, bool printErrors)
     : vm(vm), module(module), source(source), tokenStart(source),
-      currentChar(source), printErrors(printErrors) {}
+      currentChar(source), nearLocals(vm), printErrors(printErrors) {}
 };
 
 struct Local
@@ -431,32 +443,7 @@ static const int stackEffects[] = {
   #undef OPCODE
 };
 
-// The text of an error, cut to what there is room for.
-class ErrorText
-{
-public:
-  template <typename... Args>
-  explicit ErrorText(std::format_string<Args...> format, Args&&... args)
-  {
-    append(format, std::forward<Args>(args)...);
-  }
-
-  template <typename... Args>
-  void append(std::format_string<Args...> format, Args&&... args)
-  {
-    char* end = text_ + length_;
-    length_ += std::format_to_n(end, sizeof(text_) - 1 - length_, format,
-                                std::forward<Args>(args)...).out - end;
-    text_[length_] = '\0';
-  }
-
-  const char* c_str() const { return text_; }
-  std::string_view text() const { return {text_, length_}; }
-
-private:
-  char text_[ERROR_MESSAGE_SIZE];
-  size_t length_ = 0;
-};
+using ErrorText = FixedText<ERROR_MESSAGE_SIZE>;
 
 static void printError(Parser* parser, int line, std::string_view label,
                        std::string_view message)
@@ -2449,6 +2436,26 @@ static void staticField(Compiler* compiler, bool canAssign)
   bareName(compiler, canAssign, variable);
 }
 
+// Remembers the local variable that [name] may be meant to be, if there is one.
+// [symbol] is the module variable it is taken for.
+static void noteNearLocal(Compiler* compiler, int symbol, std::string_view name)
+{
+  NearestName nearest(name);
+  for (Compiler* outer = compiler; outer != nullptr; outer = outer->parent)
+  {
+    for (int i = outer->numLocals - 1; i >= 0; i--)
+    {
+      nearest.offerVariable(outer->locals[i].name);
+    }
+
+    // A method does not see the variables outside of its class.
+    if (outer->enclosingClass != nullptr) break;
+  }
+
+  if (nearest.name().empty()) return;
+  compiler->parser->nearLocals.write({symbol, nearest.name()});
+}
+
 // Compiles a variable name or method call with an implicit receiver.
 static void name(Compiler* compiler, bool canAssign)
 {
@@ -2494,6 +2501,10 @@ static void name(Compiler* compiler, bool canAssign)
     if (variable.index == -2)
     {
       error(compiler, "Too many module variables defined.");
+    }
+    else
+    {
+      noteNearLocal(compiler, variable.index, token.text);
     }
   }
 
@@ -3894,7 +3905,15 @@ ObjFn* wrenCompile(WrenVM* vm, ObjModule* module, const char* source,
       parser.previous.type = TokenType::Name;
       parser.previous.text = module->variableNames[i]->text();
       parser.previous.line = static_cast<int>(module->variables[i].asNum());
-      error(&compiler, "Variable is used but not defined.");
+
+      std::string_view local;
+      for (const NearLocal& near : parser.nearLocals)
+      {
+        if (near.symbol == i) local = near.name;
+      }
+      error(&compiler, "Variable is used but not defined.{}",
+            wrenVariableHint(vm, module, parser.previous.text, local,
+                             numExistingVariables).text());
     }
   }
 
