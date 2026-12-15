@@ -3,65 +3,37 @@
 
 #include "wren_vm.h"
 
-// Binds a primitive method named [name] (in Wren) implemented using C function
-// [fn] to `ObjClass` [cls].
-#define PRIMITIVE(cls, name, function)                                         \
-    do                                                                         \
-    {                                                                          \
-      int symbol = wrenSymbolTableEnsure(vm,                                   \
-          &vm->methodNames, name, strlen(name));                               \
-      Method method;                                                           \
-      method.type = METHOD_PRIMITIVE;                                          \
-      method.as.primitive = prim_##function;                                   \
-      wrenBindMethod(vm, cls, symbol, method);                                 \
-    } while (false)
+// Binds the primitive method with the signature [name] (in Wren) implemented by
+// [function] to [classObj].
+void primitive(WrenVM* vm, ObjClass* classObj, std::string_view name,
+               Primitive function, MethodType type = MethodType::Primitive);
 
-// Binds a primitive method named [name] (in Wren) implemented using C function
-// [fn] to `ObjClass` [cls], but as a FN call.
-#define FUNCTION_CALL(cls, name, function)                                     \
-    do                                                                         \
-    {                                                                          \
-      int symbol = wrenSymbolTableEnsure(vm,                                   \
-          &vm->methodNames, name, strlen(name));                               \
-      Method method;                                                           \
-      method.type = METHOD_FUNCTION_CALL;                                      \
-      method.as.primitive = prim_##function;                                   \
-      wrenBindMethod(vm, cls, symbol, method);                                 \
-    } while (false)
+// Makes [value] what a primitive with [args] returns.
+inline bool result(Value* args, Value value)
+{
+  args[0] = value;
+  return true;
+}
 
-// Defines a primitive method whose C function name is [name]. This abstracts
-// the actual type signature of a primitive function and makes it clear which C
-// functions are invoked as primitives.
-#define DEF_PRIMITIVE(name)                                                    \
-    static bool prim_##name(WrenVM* vm, Value* args)
+template <typename T>
+bool result(Value* args, T value) { return result(args, Value(value)); }
 
-#define RETURN_VAL(value)                                                      \
-    do                                                                         \
-    {                                                                          \
-      args[0] = value;                                                         \
-      return true;                                                             \
-    } while (false)
+// Makes a primitive fail with the runtime error [message], which [args] are
+// formatted into.
+template <typename... Args>
+bool fail(WrenVM* vm, std::string_view message, Args... args)
+{
+  vm->fiber->error = wrenStringFormat(vm, message, args...);
+  return false;
+}
 
-#define RETURN_OBJ(obj)     RETURN_VAL(OBJ_VAL(obj))
-#define RETURN_BOOL(value)  RETURN_VAL(BOOL_VAL(value))
-#define RETURN_FALSE        RETURN_VAL(FALSE_VAL)
-#define RETURN_NULL         RETURN_VAL(NULL_VAL)
-#define RETURN_NUM(value)   RETURN_VAL(NUM_VAL(value))
-#define RETURN_TRUE         RETURN_VAL(TRUE_VAL)
-
-#define RETURN_ERROR(msg)                                                      \
-    do                                                                         \
-    {                                                                          \
-      vm->fiber->error = wrenNewStringLength(vm, msg, sizeof(msg) - 1);        \
-      return false;                                                            \
-    } while (false)
-
-#define RETURN_ERROR_FMT(...)                                                  \
-    do                                                                         \
-    {                                                                          \
-      vm->fiber->error = wrenStringFormat(vm, __VA_ARGS__);                    \
-      return false;                                                            \
-    } while (false)
+// The 32 bits that bitwise operators work on. The detour by way of a wider
+// integer is for negative numbers: converting them to an unsigned one right away
+// is undefined, and does give other results on other processors.
+inline uint32_t toBits(double num)
+{
+  return static_cast<uint32_t>(static_cast<int64_t>(num));
+}
 
 // Validates that the given [arg] is a function. Returns true if it is. If not,
 // reports an error and returns false.

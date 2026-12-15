@@ -1,6 +1,12 @@
 #ifndef wren_utils_h
 #define wren_utils_h
 
+#include <memory>
+#include <new>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+
 #include "wren.h"
 #include "wren_common.h"
 
@@ -16,75 +22,136 @@ void* wrenReallocate(WrenVM* vm, void* memory, size_t oldSize, size_t newSize);
 // Returns the smallest power of two that is equal to or greater than [n].
 int wrenPowerOf2Ceil(int n);
 
-// A growable array whose memory comes from the VM's allocator. It has neither a
-// constructor nor a destructor: most buffers are in objects the garbage collector
-// allocates and frees, which init() and clear() them by hand.
+// Something allocated by the VM's allocator, with one owner that destroys it and
+// gives the memory back.
+template <typename T>
+struct VmDelete
+{
+  WrenVM* vm;
+
+  void operator()(T* object) const
+  {
+    std::destroy_at(object);
+    wrenReallocate(vm, object, 0, 0);
+  }
+};
+
+template <typename T>
+using VmPtr = std::unique_ptr<T, VmDelete<T>>;
+
+template <typename T, typename... Args>
+VmPtr<T> makeVmPtr(WrenVM* vm, Args&&... args)
+{
+  void* memory = wrenReallocate(vm, nullptr, 0, sizeof(T));
+  return VmPtr<T>(new (memory) T(std::forward<Args>(args)...), {vm});
+}
+
+// The same for an array, whose elements are left uninitialized.
+template <typename T>
+struct VmDelete<T[]>
+{
+  static_assert(std::is_trivially_destructible_v<T>);
+
+  WrenVM* vm;
+
+  void operator()(T* elements) const { wrenReallocate(vm, elements, 0, 0); }
+};
+
+template <typename T>
+using VmArray = std::unique_ptr<T[], VmDelete<T[]>>;
+
+template <typename T>
+VmArray<T> makeVmArray(WrenVM* vm, size_t count)
+{
+  void* memory = wrenReallocate(vm, nullptr, 0, sizeof(T) * count);
+  return VmArray<T>(static_cast<T*>(memory), {vm});
+}
+
+// Changes the number of elements [array] has room for.
+template <typename T>
+void resizeVmArray(VmArray<T>& array, size_t oldCount, size_t newCount)
+{
+  static_assert(std::is_trivially_copyable_v<T>);
+
+  // The array stays the owner of the old memory meanwhile: this may collect
+  // garbage, and the collector looks at it.
+  void* memory = wrenReallocate(array.get_deleter().vm, array.get(),
+                                oldCount * sizeof(T), newCount * sizeof(T));
+  static_cast<void>(array.release());
+  array.reset(static_cast<T*>(memory));
+}
+
+// A growable array whose memory comes from the VM's allocator.
 template <typename T>
 struct Buffer
 {
-  T* data;
-  int count;
-  int capacity;
+  static_assert(std::is_trivially_copyable_v<T>);
 
-  void init()
-  {
-    data = nullptr;
-    capacity = 0;
-    count = 0;
-  }
+  T* data = nullptr;
+  int count = 0;
+  int capacity = 0;
+  WrenVM* vm;
+
+  explicit Buffer(WrenVM* vm) : vm(vm) {}
+  ~Buffer() { if (data != nullptr) wrenReallocate(vm, data, 0, 0); }
+
+  Buffer(const Buffer&) = delete;
+  Buffer& operator=(const Buffer&) = delete;
+
+  T& operator[](int index) { return data[index]; }
+  const T& operator[](int index) const { return data[index]; }
+
+  T* begin() { return data; }
+  T* end() { return data + count; }
+  const T* begin() const { return data; }
+  const T* end() const { return data + count; }
 
   // Frees the elements and leaves the buffer empty.
-  void clear(WrenVM* vm)
+  void clear()
   {
     wrenReallocate(vm, data, 0, 0);
-    init();
+    data = nullptr;
+    count = 0;
+    capacity = 0;
+  }
+
+  // Changes the number of elements there is room for, which is never less than
+  // there are.
+  void setCapacity(int newCapacity)
+  {
+    data = static_cast<T*>(wrenReallocate(vm, data, capacity * sizeof(T),
+                                          newCapacity * sizeof(T)));
+    capacity = newCapacity;
   }
 
   // Appends [times] copies of [value].
-  void fill(WrenVM* vm, T value, int times)
+  void fill(T value, int times)
   {
-    if (capacity < count + times)
-    {
-      int grown = wrenPowerOf2Ceil(count + times);
-      data = static_cast<T*>(wrenReallocate(vm, data, capacity * sizeof(T),
-                                            grown * sizeof(T)));
-      capacity = grown;
-    }
-
+    if (capacity < count + times) setCapacity(wrenPowerOf2Ceil(count + times));
     for (int i = 0; i < times; i++) data[count++] = value;
   }
 
-  void write(WrenVM* vm, T value) { fill(vm, value, 1); }
+  void write(T value) { fill(value, 1); }
 };
 
 using ByteBuffer = Buffer<uint8_t>;
 using IntBuffer = Buffer<int>;
-using StringBuffer = Buffer<ObjString*>;
 
+// The names of methods, variables or fields. The index of a name is its symbol.
 // TODO: Change this to use a map.
-using SymbolTable = StringBuffer;
-
-// Initializes the symbol table.
-void wrenSymbolTableInit(SymbolTable* symbols);
-
-// Frees all dynamically allocated memory used by the symbol table, but not the
-// SymbolTable itself.
-void wrenSymbolTableClear(WrenVM* vm, SymbolTable* symbols);
+using SymbolTable = Buffer<ObjString*>;
 
 // Adds name to the symbol table. Returns the index of it in the table.
-int wrenSymbolTableAdd(WrenVM* vm, SymbolTable* symbols,
-                       const char* name, size_t length);
+int wrenSymbolTableAdd(SymbolTable& symbols, std::string_view name);
 
 // Adds name to the symbol table. Returns the index of it in the table. Will
 // use an existing symbol if already present.
-int wrenSymbolTableEnsure(WrenVM* vm, SymbolTable* symbols,
-                          const char* name, size_t length);
+int wrenSymbolTableEnsure(SymbolTable& symbols, std::string_view name);
 
 // Looks up name in the symbol table. Returns its index if found or -1 if not.
-int wrenSymbolTableFind(const SymbolTable* symbols,
-                        const char* name, size_t length);
+int wrenSymbolTableFind(const SymbolTable& symbols, std::string_view name);
 
-void wrenBlackenSymbolTable(WrenVM* vm, SymbolTable* symbolTable);
+void wrenBlackenSymbolTable(WrenVM* vm, const SymbolTable& symbols);
 
 // Returns the number of bytes needed to encode [value] in UTF-8.
 //

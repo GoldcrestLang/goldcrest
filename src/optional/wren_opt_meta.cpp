@@ -33,7 +33,7 @@ void metaCompile(WrenVM* vm)
   }
   else
   {
-    vm->apiStack[0] = OBJ_VAL(closure);
+    vm->apiStack[0] = Value(closure);
   }
 }
 
@@ -42,15 +42,15 @@ void metaGetModuleVariables(WrenVM* vm)
   wrenEnsureSlots(vm, 3);
   
   Value moduleValue = wrenMapGet(vm->modules, vm->apiStack[1]);
-  if (IS_UNDEFINED(moduleValue))
+  if (moduleValue.isUndefined())
   {
     vm->apiStack[0] = NULL_VAL;
     return;
   }
     
-  ObjModule* module = AS_MODULE(moduleValue);
+  ObjModule* module = moduleValue.as<ObjModule>();
   ObjList* names = wrenNewList(vm, module->variableNames.count);
-  vm->apiStack[0] = OBJ_VAL(names);
+  vm->apiStack[0] = Value(names);
 
   // Initialize the elements to null in case a collection happens when we
   // allocate the strings below.
@@ -61,7 +61,7 @@ void metaGetModuleVariables(WrenVM* vm)
   
   for (int i = 0; i < names->elements.count; i++)
   {
-    names->elements.data[i] = OBJ_VAL(module->variableNames.data[i]);
+    names->elements.data[i] = Value(module->variableNames.data[i]);
   }
 }
 

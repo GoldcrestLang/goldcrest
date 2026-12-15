@@ -6,11 +6,9 @@
 #include "wren_value.h"
 #include "wren_utils.h"
 
-// The maximum number of temporary objects that can be made visible to the GC
-// at one time.
-#define WREN_MAX_TEMP_ROOTS 8
-
-enum Code
+// The instructions. Not a scoped enum: those that differ by an operand come one
+// after another, and are told apart by arithmetic.
+enum Code : uint8_t
 {
   #define OPCODE(name, _) CODE_##name,
   #include "wren_opcodes.h"
@@ -28,33 +26,53 @@ struct WrenHandle
   WrenHandle* next;
 };
 
+// Keeps an object from being collected while it is in scope: something new, say,
+// that nothing refers to yet. The roots of a VM are a list, the innermost first.
+class Root
+{
+public:
+  Root(WrenVM* vm, Obj* object);
+  Root(WrenVM* vm, Value value);
+  ~Root();
+
+  Root(const Root&) = delete;
+  Root& operator=(const Root&) = delete;
+
+private:
+  friend void wrenCollectGarbage(WrenVM* vm);
+
+  WrenVM* vm_;
+  Obj* object_;
+  Root* outer_;
+};
+
 struct WrenVM
 {
-  ObjClass* boolClass;
-  ObjClass* classClass;
-  ObjClass* fiberClass;
-  ObjClass* fnClass;
-  ObjClass* listClass;
-  ObjClass* mapClass;
-  ObjClass* nullClass;
-  ObjClass* numClass;
-  ObjClass* objectClass;
-  ObjClass* rangeClass;
-  ObjClass* stringClass;
+  ObjClass* boolClass = nullptr;
+  ObjClass* classClass = nullptr;
+  ObjClass* fiberClass = nullptr;
+  ObjClass* fnClass = nullptr;
+  ObjClass* listClass = nullptr;
+  ObjClass* mapClass = nullptr;
+  ObjClass* nullClass = nullptr;
+  ObjClass* numClass = nullptr;
+  ObjClass* objectClass = nullptr;
+  ObjClass* rangeClass = nullptr;
+  ObjClass* stringClass = nullptr;
 
   // The fiber that is currently running.
-  ObjFiber* fiber;
+  ObjFiber* fiber = nullptr;
 
   // The loaded modules. Each key is an ObjString (except for the main module,
   // whose key is null) for the module's name and the value is the ObjModule
   // for the module.
-  ObjMap* modules;
-  
+  ObjMap* modules = nullptr;
+
   // The most recently imported module. More specifically, the module whose
   // code has most recently finished executing.
   //
   // Not treated like a GC root since the module is already in [modules].
-  ObjModule* lastModule;
+  ObjModule* lastModule = nullptr;
 
   // Memory management data:
 
@@ -62,34 +80,27 @@ struct WrenVM
   // memory that was proven live after the last GC, as well as any new bytes
   // that were allocated since then. Does *not* include bytes for objects that
   // were freed since the last GC.
-  size_t bytesAllocated;
+  size_t bytesAllocated = 0;
 
   // The number of total allocated bytes that will trigger the next GC.
   size_t nextGC;
 
   // The first object in the linked list of all currently allocated objects.
-  Obj* first;
+  Obj* first = nullptr;
 
   // The "gray" set for the garbage collector. This is the stack of unprocessed
   // objects while a garbage collection pass is in process.
   Obj** gray;
-  int grayCount;
+  int grayCount = 0;
   int grayCapacity;
 
-  // The list of temporary roots. This is for temporary or new objects that are
-  // not otherwise reachable but should not be collected.
-  //
-  // They are organized as a stack of pointers stored in this array. This
-  // implies that temporary roots need to have stack semantics: only the most
-  // recently pushed object can be released.
-  Obj* tempRoots[WREN_MAX_TEMP_ROOTS];
+  // The innermost temporary root. See [Root].
+  Root* roots = nullptr;
 
-  int numTempRoots;
-  
   // Pointer to the first node in the linked list of active handles or nullptr if
   // there are none.
-  WrenHandle* handles;
-  
+  WrenHandle* handles = nullptr;
+
   // Pointer to the bottom of the range of stack slots available for use from
   // the C API. During a foreign method, this will be in the stack of the fiber
   // that is executing a method.
@@ -97,23 +108,32 @@ struct WrenVM
   // If not in a foreign method, this is initially nullptr. If the user requests
   // slots by calling wrenEnsureSlots(), a stack is created and this is
   // initialized.
-  Value* apiStack;
+  Value* apiStack = nullptr;
 
   WrenConfiguration config;
 
   // Loop iterations and calls left until [config.interruptFn] is called.
-  int interruptCountdown;
-  
+  int interruptCountdown = INTERRUPT_INTERVAL;
+
   // Compiler and debugger data:
 
   // The compiler that is currently compiling code. This is used so that heap
   // allocated objects used by the compiler can be found if a GC is kicked off
   // in the middle of a compile.
-  Compiler* compiler;
+  Compiler* compiler = nullptr;
 
   // There is a single global symbol table for all method names on all classes.
   // Method calls are dispatched directly by index in this table.
   SymbolTable methodNames;
+
+  explicit WrenVM(const WrenConfiguration& config);
+  ~WrenVM();
+
+  // The symbol of the method called [name], a new one if need be.
+  int methodSymbol(std::string_view name)
+  {
+    return wrenSymbolTableEnsure(methodNames, name);
+  }
 };
 
 // A generic allocation function that handles all explicit memory management.
@@ -155,7 +175,7 @@ Value wrenGetModuleVariable(WrenVM* vm, Value moduleName, Value variableName);
 
 // Returns the value of the module-level variable named [name] in the main
 // module.
-Value wrenFindVariable(WrenVM* vm, ObjModule* module, const char* name);
+Value wrenFindVariable(const ObjModule* module, std::string_view name);
 
 // Adds a new implicitly declared top-level variable named [name] to [module]
 // based on a use site occurring on [line].
@@ -163,8 +183,8 @@ Value wrenFindVariable(WrenVM* vm, ObjModule* module, const char* name);
 // Does not check to see if a variable with that name is already declared or
 // defined. Returns the symbol for the new variable or -2 if there are too many
 // variables defined.
-int wrenDeclareVariable(WrenVM* vm, ObjModule* module, const char* name,
-                        size_t length, int line);
+int wrenDeclareVariable(WrenVM* vm, ObjModule* module, std::string_view name,
+                        int line);
 
 // Adds a new top-level variable named [name] to [module], and optionally
 // populates line with the line of the implicit first use (line can be nullptr).
@@ -173,67 +193,57 @@ int wrenDeclareVariable(WrenVM* vm, ObjModule* module, const char* name,
 // is already defined, or -2 if there are too many variables defined.
 // Returns -3 if this is a top-level lowercase variable (localname) that was
 // used before being defined.
-int wrenDefineVariable(WrenVM* vm, ObjModule* module, const char* name,
-                       size_t length, Value value, int* line);
+int wrenDefineVariable(WrenVM* vm, ObjModule* module, std::string_view name,
+                       Value value, int* line = nullptr);
 
 // Pushes [closure] onto [fiber]'s callstack to invoke it. Expects [numArgs]
 // arguments (including the receiver) to be on the top of the stack already.
-static inline void wrenCallFunction(WrenVM* vm, ObjFiber* fiber,
-                                    ObjClosure* closure, int numArgs)
+inline void wrenCallFunction(WrenVM* vm, ObjFiber* fiber, ObjClosure* closure,
+                             int numArgs)
 {
   // Grow the call frame array if needed.
   if (fiber->numFrames + 1 > fiber->frameCapacity)
   {
     int max = fiber->frameCapacity * 2;
-    fiber->frames = (CallFrame*)wrenReallocate(vm, fiber->frames,
-        sizeof(CallFrame) * fiber->frameCapacity, sizeof(CallFrame) * max);
+    resizeVmArray(fiber->frames, fiber->frameCapacity, max);
     fiber->frameCapacity = max;
   }
-  
+
   // Grow the stack if needed.
-  int stackSize = (int)(fiber->stackTop - fiber->stack);
-  int needed = stackSize + closure->fn->maxSlots;
-  wrenEnsureStack(vm, fiber, needed);
-  
-  wrenAppendCallFrame(vm, fiber, closure, fiber->stackTop - numArgs);
+  wrenEnsureStack(vm, fiber, fiber->stackSize() + closure->fn->maxSlots);
+
+  wrenAppendCallFrame(fiber, closure, fiber->stackTop - numArgs);
 }
 
-// Marks [obj] as a GC root so that it doesn't get collected.
-void wrenPushRoot(WrenVM* vm, Obj* obj);
+inline Root::Root(WrenVM* vm, Obj* object)
+  : vm_(vm), object_(object), outer_(vm->roots)
+{
+  vm->roots = this;
+}
 
-// Removes the most recently pushed temporary root.
-void wrenPopRoot(WrenVM* vm);
+inline Root::Root(WrenVM* vm, Value value)
+  : Root(vm, value.isObj() ? value.asObj() : nullptr) {}
+
+inline Root::~Root() { vm_->roots = outer_; }
 
 // Returns the class of [value].
 //
 // Defined here instead of in wren_value.h because it's critical that this be
 // inlined. That means it must be defined in the header, but the wren_value.h
 // header doesn't have a full definitely of WrenVM yet.
-static inline ObjClass* wrenGetClassInline(WrenVM* vm, Value value)
+inline ObjClass* wrenGetClassInline(WrenVM* vm, Value value)
 {
-  if (IS_NUM(value)) return vm->numClass;
-  if (IS_OBJ(value)) return AS_OBJ(value)->classObj;
+  if (value.isNum()) return vm->numClass;
+  if (value.isObj()) return value.asObj()->classObj;
 
-#if WREN_NAN_TAGGING
-  switch (GET_TAG(value))
+  switch (value.tag())
   {
-    case TAG_FALSE:     return vm->boolClass; break;
-    case TAG_NAN:       return vm->numClass; break;
-    case TAG_NULL:      return vm->nullClass; break;
-    case TAG_TRUE:      return vm->boolClass; break;
-    case TAG_UNDEFINED: UNREACHABLE();
+    case Value::Tag::False:     return vm->boolClass;
+    case Value::Tag::NaN:       return vm->numClass;
+    case Value::Tag::Null:      return vm->nullClass;
+    case Value::Tag::True:      return vm->boolClass;
+    case Value::Tag::Undefined: UNREACHABLE();
   }
-#else
-  switch (value.type)
-  {
-    case VAL_FALSE:     return vm->boolClass;
-    case VAL_NULL:      return vm->nullClass;
-    case VAL_NUM:       return vm->numClass;
-    case VAL_TRUE:      return vm->boolClass;
-    case VAL_OBJ:       return AS_OBJ(value)->classObj;
-    case VAL_UNDEFINED: UNREACHABLE();
-  }
-#endif
 
   UNREACHABLE();
   return nullptr;
@@ -241,14 +251,14 @@ static inline ObjClass* wrenGetClassInline(WrenVM* vm, Value value)
 
 // Returns `true` if [name] is a local variable name (starts with a lowercase
 // letter).
-static inline bool wrenIsLocalName(const char* name)
+inline bool wrenIsLocalName(std::string_view name)
 {
-  return name[0] >= 'a' && name[0] <= 'z';
+  return !name.empty() && name[0] >= 'a' && name[0] <= 'z';
 }
 
-static inline bool wrenIsFalsyValue(Value value)
+inline bool wrenIsFalsyValue(Value value)
 {
-  return IS_FALSE(value) || IS_NULL(value);
+  return value.isFalse() || value.isNull();
 }
 
 #endif

@@ -54,6 +54,22 @@ memory by recursing.
   They have `\n` whatever the file has.
 - Using more than 65535 different method names is a compile error; calls went to
   the wrong methods.
+- A source that ends inside a string right after a `%` or a `\`, or in `"""`, was
+  read past its end. It is a compile error, as for any other unfinished string.
+- `indexOf()`, `contains()`, `replace()` and `split()` wrote past the end of an
+  array when what they look for has the byte 0xFF in it.
+- Code at the limits of the compiler wrote or read outside its arrays: a function
+  that closes over more than 256 variables and a call with far too many arguments
+  are compile errors, a `for` loop in a function with 254 local variables too, and
+  so is a method defined twice in a class with a long name.
+- A jump over 65536 bytes of code, or a loop with a condition that long, is a
+  compile error; it went to the wrong place.
+- A superclass that only the class statement refers to, as in
+  `class A is (f.call()) {}`, and the name of a class being compiled could be
+  collected too early.
+- Bitwise operators on negative numbers give the same result on every processor.
+  It was undefined, and other on ARM than on x86. A shift by 32 or more takes the
+  number of bits modulo 32.
 
 ## [0.4.0] - 2021-04-08
 

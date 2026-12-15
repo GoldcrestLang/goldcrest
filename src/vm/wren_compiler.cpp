@@ -1,6 +1,10 @@
+#include <algorithm>
+#include <array>
 #include <cerrno>
-#include <cstdio>
-#include <cstring>
+#include <cstdlib>
+#include <format>
+#include <string_view>
+#include <utility>
 
 #include "wren_common.h"
 #include "wren_compiler.h"
@@ -21,102 +25,99 @@
 // Note that this limitation is also explicit in the bytecode. Since
 // `CODE_LOAD_LOCAL` and `CODE_STORE_LOCAL` use a single argument byte to
 // identify the local, only 256 can be in scope at one time.
-#define MAX_LOCALS 256
+static constexpr int MAX_LOCALS = 256;
 
 // The maximum number of upvalues (i.e. variables from enclosing functions)
 // that a function can close over.
-#define MAX_UPVALUES 256
+static constexpr int MAX_UPVALUES = 256;
 
 // The maximum number of distinct constants that a function can contain. This
 // value is explicit in the bytecode since `CODE_CONSTANT` only takes a single
 // two-byte argument.
-#define MAX_CONSTANTS (1 << 16)
+static constexpr int MAX_CONSTANTS = 1 << 16;
 
 // The maximum distance a CODE_JUMP or CODE_JUMP_IF instruction can move the
 // instruction pointer.
-#define MAX_JUMP (1 << 16)
+static constexpr int MAX_JUMP = 1 << 16;
 
 // The maximum depth that interpolation can nest. For example, this string has
 // three levels:
 //
 //      "outside %(one + "%(two + "%(three)")")"
-#define MAX_INTERPOLATION_NESTING 8
+static constexpr int MAX_INTERPOLATION_NESTING = 8;
 
 // The buffer size used to format a compile error message, excluding the header
-// with the module name and error location. Using a hardcoded buffer for this
-// is kind of hairy, but fortunately we can control what the longest possible
-// message is and handle that. Ideally, we'd use `snprintf()`, but that's not
-// available in standard C++98.
-#define ERROR_MESSAGE_SIZE (80 + MAX_VARIABLE_NAME + 15)
+// with the module name and error location. A longer message is cut.
+static constexpr size_t ERROR_MESSAGE_SIZE = 512;
 
-enum TokenType
+enum class TokenType
 {
-  TOKEN_LEFT_PAREN,
-  TOKEN_RIGHT_PAREN,
-  TOKEN_LEFT_BRACKET,
-  TOKEN_RIGHT_BRACKET,
-  TOKEN_LEFT_BRACE,
-  TOKEN_RIGHT_BRACE,
-  TOKEN_COLON,
-  TOKEN_DOT,
-  TOKEN_DOTDOT,
-  TOKEN_DOTDOTDOT,
-  TOKEN_COMMA,
-  TOKEN_STAR,
-  TOKEN_SLASH,
-  TOKEN_PERCENT,
-  TOKEN_HASH,
-  TOKEN_PLUS,
-  TOKEN_MINUS,
-  TOKEN_LTLT,
-  TOKEN_GTGT,
-  TOKEN_PIPE,
-  TOKEN_PIPEPIPE,
-  TOKEN_CARET,
-  TOKEN_AMP,
-  TOKEN_AMPAMP,
-  TOKEN_BANG,
-  TOKEN_TILDE,
-  TOKEN_QUESTION,
-  TOKEN_EQ,
-  TOKEN_LT,
-  TOKEN_GT,
-  TOKEN_LTEQ,
-  TOKEN_GTEQ,
-  TOKEN_EQEQ,
-  TOKEN_BANGEQ,
+  LeftParen,
+  RightParen,
+  LeftBracket,
+  RightBracket,
+  LeftBrace,
+  RightBrace,
+  Colon,
+  Dot,
+  DotDot,
+  DotDotDot,
+  Comma,
+  Star,
+  Slash,
+  Percent,
+  Hash,
+  Plus,
+  Minus,
+  LtLt,
+  GtGt,
+  Pipe,
+  PipePipe,
+  Caret,
+  Amp,
+  AmpAmp,
+  Bang,
+  Tilde,
+  Question,
+  Eq,
+  Lt,
+  Gt,
+  LtEq,
+  GtEq,
+  EqEq,
+  BangEq,
 
-  TOKEN_BREAK,
-  TOKEN_CONTINUE,
-  TOKEN_CLASS,
-  TOKEN_CONSTRUCT,
-  TOKEN_ELSE,
-  TOKEN_FALSE,
-  TOKEN_FOR,
-  TOKEN_FOREIGN,
-  TOKEN_IF,
-  TOKEN_IMPORT,
-  TOKEN_AS,
-  TOKEN_IN,
-  TOKEN_IS,
-  TOKEN_NULL,
-  TOKEN_RETURN,
-  TOKEN_STATIC,
-  TOKEN_SUPER,
-  TOKEN_THIS,
-  TOKEN_TRUE,
-  TOKEN_VAR,
-  TOKEN_WHILE,
+  Break,
+  Continue,
+  Class,
+  Construct,
+  Else,
+  False,
+  For,
+  Foreign,
+  If,
+  Import,
+  As,
+  In,
+  Is,
+  Null,
+  Return,
+  Static,
+  Super,
+  This,
+  True,
+  Var,
+  While,
 
-  TOKEN_FIELD,
-  TOKEN_STATIC_FIELD,
-  TOKEN_NAME,
-  TOKEN_NUMBER,
-  
+  Field,
+  StaticField,
+  Name,
+  Number,
+
   // A string literal without any interpolation, or the last section of a
   // string following the last interpolated expression.
-  TOKEN_STRING,
-  
+  String,
+
   // A portion of a string literal preceding an interpolated expression. This
   // string:
   //
@@ -124,34 +125,31 @@ enum TokenType
   //
   // is tokenized to:
   //
-  //     TOKEN_INTERPOLATION "a "
-  //     TOKEN_NAME          b
-  //     TOKEN_INTERPOLATION " c "
-  //     TOKEN_NAME          d
-  //     TOKEN_STRING        " e"
-  TOKEN_INTERPOLATION,
+  //     Interpolation "a "
+  //     Name          b
+  //     Interpolation " c "
+  //     Name          d
+  //     String        " e"
+  Interpolation,
 
-  TOKEN_LINE,
+  Line,
 
-  TOKEN_ERROR,
-  TOKEN_EOF
+  Error,
+  Eof
 };
 
 struct Token
 {
-  TokenType type;
+  TokenType type = TokenType::Error;
 
-  // The beginning of the token, pointing directly into the source.
-  const char* start;
-
-  // The length of the token in characters.
-  int length;
+  // The text of the token: a part of the source.
+  std::string_view text;
 
   // The 1-based line where the token appears.
-  int line;
-  
+  int line = 0;
+
   // The parsed value if the token is a literal.
-  Value value;
+  Value value = UNDEFINED_VAL;
 };
 
 struct Parser
@@ -171,7 +169,7 @@ struct Parser
   const char* currentChar;
 
   // The 1-based line number of [currentChar].
-  int currentLine;
+  int currentLine = 1;
 
   // The upcoming token.
   Token next;
@@ -181,7 +179,7 @@ struct Parser
 
   // The most recently consumed/advanced token.
   Token previous;
-  
+
   // Tracks the lexing state when tokenizing interpolated strings.
   //
   // Interpolated strings make the lexer not strictly regular: we don't know
@@ -196,23 +194,24 @@ struct Parser
   // level of current interpolation nesting. Each value is the number of
   // unmatched "(" that are waiting to be closed.
   int parens[MAX_INTERPOLATION_NESTING];
-  int numParens;
+  int numParens = 0;
 
   // Whether compile errors should be printed to stderr or discarded.
   bool printErrors;
 
   // If a syntax or compile error has occurred.
-  bool hasError;
+  bool hasError = false;
+
+  Parser(WrenVM* vm, ObjModule* module, const char* source, bool printErrors)
+    : vm(vm), module(module), source(source), tokenStart(source),
+      currentChar(source), printErrors(printErrors) {}
 };
 
 struct Local
 {
   // The name of the local variable. This points directly into the original
   // source code string.
-  const char* name;
-
-  // The length of the local variable's name.
-  int length;
+  std::string_view name;
 
   // The depth in the scope chain that this variable was declared at. Zero is
   // the outermost scope--parameters for a method, or the first local block in
@@ -255,36 +254,35 @@ struct Loop
 };
 
 // The different signature syntaxes for different kinds of methods.
-enum SignatureType
+enum class SignatureType
 {
   // A name followed by a (possibly empty) parenthesized parameter list. Also
   // used for binary operators.
-  SIG_METHOD,
-  
+  Method,
+
   // Just a name. Also used for unary operators.
-  SIG_GETTER,
-  
+  Getter,
+
   // A name followed by "=".
-  SIG_SETTER,
-  
+  Setter,
+
   // A square bracketed parameter list.
-  SIG_SUBSCRIPT,
-  
+  Subscript,
+
   // A square bracketed parameter list followed by "=".
-  SIG_SUBSCRIPT_SETTER,
-  
+  SubscriptSetter,
+
   // A constructor initializer function. This has a distinct signature to
   // prevent it from being invoked directly outside of the constructor on the
   // metaclass.
-  SIG_INITIALIZER
+  Initializer
 };
 
 struct Signature
 {
-  const char* name;
-  int length;
+  std::string_view name;
   SignatureType type;
-  int arity;
+  int arity = 0;
 };
 
 // Bookkeeping information for compiling a class definition.
@@ -292,11 +290,11 @@ struct ClassInfo
 {
   // The name of the class.
   ObjString* name;
-  
+
   // Attributes for the class itself
-  ObjMap* classAttributes;
+  ObjMap* classAttributes = nullptr;
   // Attributes for methods in this class
-  ObjMap* methodAttributes;
+  ObjMap* methodAttributes = nullptr;
 
   // Symbol table for the fields of the class.
   SymbolTable fields;
@@ -308,12 +306,16 @@ struct ClassInfo
 
   // True if the class being compiled is a foreign class.
   bool isForeign;
-  
+
   // True if the current method being compiled is static.
-  bool inStatic;
+  bool inStatic = false;
 
   // The signature of the method being compiled.
-  Signature* signature;
+  Signature* signature = nullptr;
+
+  ClassInfo(WrenVM* vm, ObjString* name, bool isForeign)
+    : name(name), fields(vm), methods(vm), staticMethods(vm),
+      isForeign(isForeign) {}
 };
 
 struct Compiler
@@ -328,7 +330,7 @@ struct Compiler
   Local locals[MAX_LOCALS];
 
   // The number of local variables currently in scope.
-  int numLocals;
+  int numLocals = 1;
 
   // The upvalues that this function has captured from outer scopes. The count
   // of them is stored in [numUpvalues].
@@ -338,7 +340,7 @@ struct Compiler
   // here means top-level code is being compiled and there is no block scope
   // in effect at all. Any variables declared will be module-level.
   int scopeDepth;
-  
+
   // The current number of slots (locals and temporaries) in use.
   //
   // We use this and maxSlots to track the maximum number of additional slots
@@ -349,44 +351,54 @@ struct Compiler
   // This value here doesn't include parameters to the function. Since those
   // are already pushed onto the stack by the caller and tracked there, we
   // don't need to double count them here.
-  int numSlots;
+  int numSlots = 1;
 
   // The current innermost loop being compiled, or nullptr if not in a loop.
-  Loop* loop;
+  Loop* loop = nullptr;
 
   // If this is a compiler for a method, keeps track of the class enclosing it.
-  ClassInfo* enclosingClass;
+  ClassInfo* enclosingClass = nullptr;
 
   // The function being compiled.
-  ObjFn* fn;
-  
+  ObjFn* fn = nullptr;
+
   // The constants for the function being compiled.
-  ObjMap* constants;
+  ObjMap* constants = nullptr;
 
   // Whether or not the compiler is for a constructor initializer
-  bool isInitializer;
+  bool isInitializer = false;
 
   // The number of attributes seen while parsing.
   // We track this separately as compile time attributes
   // are not stored, so we can't rely on attributes->count
   // to enforce an error message when attributes are used
   // anywhere other than methods or classes.
-  int numAttributes;
+  int numAttributes = 0;
   // Attributes for the next class or method.
-  ObjMap* attributes;
+  ObjMap* attributes = nullptr;
+
+  // Starts compiling a function inside the one of [parent]. As long as it
+  // exists the VM knows about the compiler, and keeps what it uses alive.
+  Compiler(Parser* parser, Compiler* parent, bool isMethod);
+  ~Compiler();
+
+  Compiler(const Compiler&) = delete;
+  Compiler& operator=(const Compiler&) = delete;
+
+  WrenVM* vm() const { return parser->vm; }
 };
 
 // Describes where a variable is declared.
-enum Scope
+enum class Scope
 {
   // A local variable in the current function.
-  SCOPE_LOCAL,
-  
+  Local,
+
   // A local variable declared in an enclosing function.
-  SCOPE_UPVALUE,
-  
+  Upvalue,
+
   // A top-level module variable.
-  SCOPE_MODULE
+  Module
 };
 
 // A reference to a variable and the scope where it is defined. This contains
@@ -395,7 +407,7 @@ struct Variable
 {
   // The stack slot, upvalue slot, or module symbol defining the variable.
   int index;
-  
+
   // Where the variable is declared.
   Scope scope;
 };
@@ -405,8 +417,8 @@ static void disallowAttributes(Compiler* compiler);
 static void addToAttributeGroup(Compiler* compiler, Value group, Value key, Value value);
 static void emitClassAttributes(Compiler* compiler, ClassInfo* classInfo);
 static void copyAttributes(Compiler* compiler, ObjMap* into);
-static void copyMethodAttributes(Compiler* compiler, bool isForeign, 
-            bool isStatic, const char* fullSignature, int32_t length);
+static void copyMethodAttributes(Compiler* compiler, bool isForeign,
+                                 bool isStatic, std::string_view fullSignature);
 
 // The stack effect of each opcode. The index in the array is the opcode, and
 // the value is the stack effect of that instruction.
@@ -416,8 +428,35 @@ static const int stackEffects[] = {
   #undef OPCODE
 };
 
-static void printError(Parser* parser, int line, const char* label,
-                       const char* format, va_list args)
+// The text of an error, cut to what there is room for.
+class ErrorText
+{
+public:
+  template <typename... Args>
+  explicit ErrorText(std::format_string<Args...> format, Args&&... args)
+  {
+    append(format, std::forward<Args>(args)...);
+  }
+
+  template <typename... Args>
+  void append(std::format_string<Args...> format, Args&&... args)
+  {
+    char* end = text_ + length_;
+    length_ += std::format_to_n(end, sizeof(text_) - 1 - length_, format,
+                                std::forward<Args>(args)...).out - end;
+    text_[length_] = '\0';
+  }
+
+  const char* c_str() const { return text_; }
+  std::string_view text() const { return {text_, length_}; }
+
+private:
+  char text_[ERROR_MESSAGE_SIZE];
+  size_t length_ = 0;
+};
+
+static void printError(Parser* parser, int line, std::string_view label,
+                       std::string_view message)
 {
   parser->hasError = true;
   if (!parser->printErrors) return;
@@ -425,26 +464,25 @@ static void printError(Parser* parser, int line, const char* label,
   // Only report errors if there is a WrenErrorFn to handle them.
   if (parser->vm->config.errorFn == nullptr) return;
 
-  // Format the label and message.
-  char message[ERROR_MESSAGE_SIZE];
-  int length = sprintf(message, "%s: ", label);
-  length += vsprintf(message + length, format, args);
-  ASSERT(length < ERROR_MESSAGE_SIZE, "Error should not exceed buffer.");
-
   ObjString* module = parser->module->name;
-  const char* module_name = module ? module->value : "<unknown>";
+  const char* moduleName = module ? module->value : "<unknown>";
 
-  parser->vm->config.errorFn(parser->vm, WREN_ERROR_COMPILE,
-                             module_name, line, message);
+  parser->vm->config.errorFn(parser->vm, WREN_ERROR_COMPILE, moduleName, line,
+                             ErrorText("{}: {}", label, message).c_str());
 }
 
 // Outputs a lexical error.
-static void lexError(Parser* parser, const char* format, ...)
+static void lexError(Parser* parser, std::string_view message)
 {
-  va_list args;
-  va_start(args, format);
-  printError(parser, parser->currentLine, "Error", format, args);
-  va_end(args);
+  printError(parser, parser->currentLine, "Error", message);
+}
+
+template <typename First, typename... Args>
+static void lexError(Parser* parser, std::format_string<First, Args...> format,
+                     First&& first, Args&&... args)
+{
+  lexError(parser, ErrorText(format, std::forward<First>(first),
+                             std::forward<Args>(args)...).text());
 }
 
 // Outputs a compile or syntax error. This also marks the compilation as having
@@ -455,95 +493,82 @@ static void lexError(Parser* parser, const char* format, ...)
 // You'll note that most places that call error() continue to parse and compile
 // after that. That's so that we can try to find as many compilation errors in
 // one pass as possible instead of just bailing at the first one.
-static void error(Compiler* compiler, const char* format, ...)
+static void error(Compiler* compiler, std::string_view message)
 {
-  Token* token = &compiler->parser->previous;
+  Parser* parser = compiler->parser;
+  const Token& token = parser->previous;
 
   // If the parse error was caused by an error token, the lexer has already
   // reported it.
-  if (token->type == TOKEN_ERROR) return;
-  
-  va_list args;
-  va_start(args, format);
-  if (token->type == TOKEN_LINE)
+  if (token.type == TokenType::Error) return;
+
+  if (token.type == TokenType::Line)
   {
-    printError(compiler->parser, token->line, "Error at newline", format, args);
+    printError(parser, token.line, "Error at newline", message);
   }
-  else if (token->type == TOKEN_EOF)
+  else if (token.type == TokenType::Eof)
   {
-    printError(compiler->parser, token->line,
-               "Error at end of file", format, args);
+    printError(parser, token.line, "Error at end of file", message);
   }
   else
   {
-    // Make sure we don't exceed the buffer with a very long token.
-    char label[10 + MAX_VARIABLE_NAME + 4 + 1];
-    if (token->length <= MAX_VARIABLE_NAME)
-    {
-      sprintf(label, "Error at '%.*s'", token->length, token->start);
-    }
-    else
-    {
-      sprintf(label, "Error at '%.*s...'", MAX_VARIABLE_NAME, token->start);
-    }
-    printError(compiler->parser, token->line, label, format, args);
+    bool isCut = token.text.size() > MAX_VARIABLE_NAME;
+    ErrorText label("Error at '{}{}'", token.text.substr(0, MAX_VARIABLE_NAME),
+                    isCut ? "..." : "");
+    printError(parser, token.line, label.text(), message);
   }
-  va_end(args);
+}
+
+template <typename First, typename... Args>
+static void error(Compiler* compiler, std::format_string<First, Args...> format,
+                  First&& first, Args&&... args)
+{
+  error(compiler, ErrorText(format, std::forward<First>(first),
+                            std::forward<Args>(args)...).text());
 }
 
 // Adds [constant] to the constant pool and returns its index.
 static int addConstant(Compiler* compiler, Value constant)
 {
   if (compiler->parser->hasError) return -1;
-  
+
   // See if we already have a constant for the value. If so, reuse it.
   if (compiler->constants != nullptr)
   {
     Value existing = wrenMapGet(compiler->constants, constant);
-    if (IS_NUM(existing)) return (int)AS_NUM(existing);
+    if (existing.isNum()) return (int)existing.asNum();
   }
-  
+
   // It's a new constant.
   if (compiler->fn->constants.count < MAX_CONSTANTS)
   {
-    if (IS_OBJ(constant)) wrenPushRoot(compiler->parser->vm, AS_OBJ(constant));
-    compiler->fn->constants.write(compiler->parser->vm, constant);
-    if (IS_OBJ(constant)) wrenPopRoot(compiler->parser->vm);
-    
+    {
+      Root constantRoot(compiler->vm(), constant);
+      compiler->fn->constants.write(constant);
+    }
+
     if (compiler->constants == nullptr)
     {
-      compiler->constants = wrenNewMap(compiler->parser->vm);
+      compiler->constants = wrenNewMap(compiler->vm());
     }
-    wrenMapSet(compiler->parser->vm, compiler->constants, constant,
-               NUM_VAL(compiler->fn->constants.count - 1));
+    wrenMapSet(compiler->vm(), compiler->constants, constant,
+               Value(compiler->fn->constants.count - 1));
   }
   else
   {
-    error(compiler, "A function may only contain %d unique constants.",
+    error(compiler, "A function may only contain {} unique constants.",
           MAX_CONSTANTS);
   }
 
   return compiler->fn->constants.count - 1;
 }
 
-// Initializes [compiler].
-static void initCompiler(Compiler* compiler, Parser* parser, Compiler* parent,
-                         bool isMethod)
+Compiler::Compiler(Parser* parser, Compiler* parent, bool isMethod)
+  : parser(parser), parent(parent),
+    // At the top level there is no block scope in effect. A nested function or
+    // method has its own scope for parameters.
+    scopeDepth(parent == nullptr ? -1 : 0)
 {
-  compiler->parser = parser;
-  compiler->parent = parent;
-  compiler->loop = nullptr;
-  compiler->enclosingClass = nullptr;
-  compiler->isInitializer = false;
-  
-  // Initialize these to nullptr before allocating in case a GC gets triggered in
-  // the middle of initializing the compiler.
-  compiler->fn = nullptr;
-  compiler->constants = nullptr;
-  compiler->attributes = nullptr;
-
-  parser->vm->compiler = compiler;
-
   // Declare a local slot for either the closure or method receiver so that we
   // don't try to reuse that slot for a user-defined local variable. For
   // methods, we name it "this", so that we can resolve references to that like
@@ -551,74 +576,46 @@ static void initCompiler(Compiler* compiler, Parser* parser, Compiler* parent,
   // an empty name. That way references to "this" inside a function walks up
   // the parent chain to find a method enclosing the function whose "this" we
   // can close over.
-  compiler->numLocals = 1;
-  compiler->numSlots = compiler->numLocals;
+  locals[0] = {isMethod ? "this" : "", -1, false};
 
-  if (isMethod)
-  {
-    compiler->locals[0].name = "this";
-    compiler->locals[0].length = 4;
-  }
-  else
-  {
-    compiler->locals[0].name = nullptr;
-    compiler->locals[0].length = 0;
-  }
-  
-  compiler->locals[0].depth = -1;
-  compiler->locals[0].isUpvalue = false;
-
-  if (parent == nullptr)
-  {
-    // Compiling top-level code, so the initial scope is module-level.
-    compiler->scopeDepth = -1;
-  }
-  else
-  {
-    // The initial scope for functions and methods is local scope.
-    compiler->scopeDepth = 0;
-  }
-  
-  compiler->numAttributes = 0;
-  compiler->attributes = wrenNewMap(parser->vm);
-  compiler->fn = wrenNewFunction(parser->vm, parser->module,
-                                 compiler->numLocals);
+  parser->vm->compiler = this;
+  attributes = wrenNewMap(parser->vm);
+  fn = wrenNewFunction(parser->vm, parser->module, numLocals);
 }
+
+Compiler::~Compiler() { parser->vm->compiler = parent; }
 
 // Lexing ----------------------------------------------------------------------
 
 struct Keyword
 {
-  const char* identifier;
-  size_t      length;
-  TokenType   tokenType;
+  std::string_view identifier;
+  TokenType tokenType;
 };
 
-// The table of reserved words and their associated token types.
-static Keyword keywords[] =
+static constexpr Keyword keywords[] =
 {
-  {"break",     5, TOKEN_BREAK},
-  {"continue",  8, TOKEN_CONTINUE},
-  {"class",     5, TOKEN_CLASS},
-  {"construct", 9, TOKEN_CONSTRUCT},
-  {"else",      4, TOKEN_ELSE},
-  {"false",     5, TOKEN_FALSE},
-  {"for",       3, TOKEN_FOR},
-  {"foreign",   7, TOKEN_FOREIGN},
-  {"if",        2, TOKEN_IF},
-  {"import",    6, TOKEN_IMPORT},
-  {"as",        2, TOKEN_AS},
-  {"in",        2, TOKEN_IN},
-  {"is",        2, TOKEN_IS},
-  {"null",      4, TOKEN_NULL},
-  {"return",    6, TOKEN_RETURN},
-  {"static",    6, TOKEN_STATIC},
-  {"super",     5, TOKEN_SUPER},
-  {"this",      4, TOKEN_THIS},
-  {"true",      4, TOKEN_TRUE},
-  {"var",       3, TOKEN_VAR},
-  {"while",     5, TOKEN_WHILE},
-  {nullptr,        0, TOKEN_EOF} // Sentinel to mark the end of the array.
+  {"break",     TokenType::Break},
+  {"continue",  TokenType::Continue},
+  {"class",     TokenType::Class},
+  {"construct", TokenType::Construct},
+  {"else",      TokenType::Else},
+  {"false",     TokenType::False},
+  {"for",       TokenType::For},
+  {"foreign",   TokenType::Foreign},
+  {"if",        TokenType::If},
+  {"import",    TokenType::Import},
+  {"as",        TokenType::As},
+  {"in",        TokenType::In},
+  {"is",        TokenType::Is},
+  {"null",      TokenType::Null},
+  {"return",    TokenType::Return},
+  {"static",    TokenType::Static},
+  {"super",     TokenType::Super},
+  {"this",      TokenType::This},
+  {"true",      TokenType::True},
+  {"var",       TokenType::Var},
+  {"while",     TokenType::While},
 };
 
 // Returns true if [c] is a valid (non-initial) identifier character.
@@ -647,10 +644,13 @@ static char peekNextChar(Parser* parser)
   return *(parser->currentChar + 1);
 }
 
-// Advances the parser forward one character.
+// Advances the parser forward one character, but never past the end of the
+// source: there it returns '\0' and stays.
 static char nextChar(Parser* parser)
 {
   char c = peekChar(parser);
+  if (c == '\0') return c;
+
   parser->currentChar++;
   if (c == '\n') parser->currentLine++;
   return c;
@@ -669,12 +669,11 @@ static bool matchChar(Parser* parser, char c)
 static void makeToken(Parser* parser, TokenType type)
 {
   parser->next.type = type;
-  parser->next.start = parser->tokenStart;
-  parser->next.length = (int)(parser->currentChar - parser->tokenStart);
+  parser->next.text = {parser->tokenStart, parser->currentChar};
   parser->next.line = parser->currentLine;
-  
+
   // Make line tokens appear on the line containing the "\n".
-  if (type == TOKEN_LINE) parser->next.line--;
+  if (type == TokenType::Line) parser->next.line--;
 }
 
 // If the current character is [c], then consumes it and makes a token of type
@@ -730,15 +729,15 @@ static void skipBlockComment(Parser* parser)
 // returns its numeric value. If the character isn't a hex digit, returns -1.
 static int readHexDigit(Parser* parser)
 {
-  char c = nextChar(parser);
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  char c = peekChar(parser);
+  int digit = c >= '0' && c <= '9' ? c - '0'
+            : c >= 'a' && c <= 'f' ? c - 'a' + 10
+            : c >= 'A' && c <= 'F' ? c - 'A' + 10
+            : -1;
 
-  // Don't consume it if it isn't expected. Keeps us from reading past the end
-  // of an unterminated string.
-  parser->currentChar--;
-  return -1;
+  // Don't consume it if it isn't expected.
+  if (digit != -1) nextChar(parser);
+  return digit;
 }
 
 // Parses the numeric value of the current token.
@@ -748,23 +747,23 @@ static void makeNumber(Parser* parser, bool isHex)
 
   if (isHex)
   {
-    parser->next.value = NUM_VAL((double)strtoll(parser->tokenStart, nullptr, 16));
+    parser->next.value = Value(std::strtoll(parser->tokenStart, nullptr, 16));
   }
   else
   {
-    parser->next.value = NUM_VAL(strtod(parser->tokenStart, nullptr));
+    parser->next.value = Value(std::strtod(parser->tokenStart, nullptr));
   }
-  
+
   if (errno == ERANGE)
   {
-    lexError(parser, "Number literal was too large (%d).", sizeof(long int));
-    parser->next.value = NUM_VAL(0);
+    lexError(parser, "Number literal was too large.");
+    parser->next.value = Value(0);
   }
-  
+
   // We don't check that the entire token is consumed after calling strtoll()
   // or strtod() because we've already scanned it ourselves and know it's valid.
 
-  makeToken(parser, TOKEN_NUMBER);
+  makeToken(parser, TokenType::Number);
 }
 
 // Finishes lexing a hexadecimal number literal.
@@ -813,34 +812,20 @@ static void readNumber(Parser* parser)
 }
 
 // Finishes lexing an identifier. Handles reserved words.
-static void readName(Parser* parser, TokenType type, char firstChar)
+static void readName(Parser* parser, TokenType type)
 {
-  ByteBuffer string;
-  string.init();
-  string.write(parser->vm, firstChar);
-
   while (isName(peekChar(parser)) || isDigit(peekChar(parser)))
   {
-    char c = nextChar(parser);
-    string.write(parser->vm, c);
+    nextChar(parser);
   }
+
+  std::string_view name(parser->tokenStart, parser->currentChar);
 
   // Update the type if it's a keyword.
-  size_t length = parser->currentChar - parser->tokenStart;
-  for (int i = 0; keywords[i].identifier != nullptr; i++)
-  {
-    if (length == keywords[i].length &&
-        memcmp(parser->tokenStart, keywords[i].identifier, length) == 0)
-    {
-      type = keywords[i].tokenType;
-      break;
-    }
-  }
-  
-  parser->next.value = wrenNewStringLength(parser->vm,
-                                            (char*)string.data, string.count);
+  auto keyword = std::ranges::find(keywords, name, &Keyword::identifier);
+  if (keyword != std::end(keywords)) type = keyword->tokenType;
 
-  string.clear(parser->vm);
+  parser->next.value = wrenNewString(parser->vm, name);
   makeToken(parser, type);
 }
 
@@ -852,18 +837,14 @@ static int readHexEscape(Parser* parser, int digits, const char* description)
   {
     if (peekChar(parser) == '"' || peekChar(parser) == '\0')
     {
-      lexError(parser, "Incomplete %s escape sequence.", description);
-
-      // Don't consume it if it isn't expected. Keeps us from reading past the
-      // end of an unterminated string.
-      parser->currentChar--;
+      lexError(parser, "Incomplete {} escape sequence.", description);
       break;
     }
 
     int digit = readHexDigit(parser);
     if (digit == -1)
     {
-      lexError(parser, "Invalid %s escape sequence.", description);
+      lexError(parser, "Invalid {} escape sequence.", description);
       break;
     }
 
@@ -882,16 +863,21 @@ static void readUnicodeEscape(Parser* parser, ByteBuffer* string, int length)
   int numBytes = wrenUtf8EncodeNumBytes(value);
   if (numBytes != 0)
   {
-    string->fill(parser->vm, 0, numBytes);
+    string->fill(0, numBytes);
     wrenUtf8Encode(value, string->data + string->count - numBytes);
   }
 }
 
+// The bytes of [string] as text.
+static std::string_view textOf(const ByteBuffer& string)
+{
+  return {reinterpret_cast<const char*>(string.data),
+          static_cast<size_t>(string.count)};
+}
+
 static void readRawString(Parser* parser)
 {
-  ByteBuffer string;
-  string.init();
-  TokenType type = TOKEN_STRING;
+  ByteBuffer string(parser->vm);
 
   //consume the second and third "
   nextChar(parser);
@@ -918,31 +904,27 @@ static void readRawString(Parser* parser)
     }
 
     if (c == '"' && c1 == '"' && c2 == '"') break;
-    
+
     bool isWhitespace = c == ' ' || c == '\t';
     skipEnd = c == '\n' || isWhitespace ? skipEnd : -1;
 
-    // If we haven't seen a newline or other character yet, 
-    // and still seeing whitespace, count the characters 
+    // If we haven't seen a newline or other character yet,
+    // and still seeing whitespace, count the characters
     // as skippable till we know otherwise
     bool skippable = skipStart != -1 && isWhitespace && firstNewline == -1;
     skipStart = skippable ? string.count + 1 : skipStart;
-    
-    // We've counted leading whitespace till we hit something else, 
+
+    // We've counted leading whitespace till we hit something else,
     // but it's not a newline, so we reset skipStart since we need these characters
     if (firstNewline == -1 && !isWhitespace && c != '\n') skipStart = -1;
 
     if (c == '\0' || c1 == '\0' || c2 == '\0')
     {
       lexError(parser, "Unterminated raw string.");
-
-      // Don't consume it if it isn't expected. Keeps us from reading past the
-      // end of an unterminated string.
-      parser->currentChar--;
       break;
     }
- 
-    string.write(parser->vm, c);
+
+    string.write(c);
   }
 
   //consume the second and third "
@@ -957,20 +939,17 @@ static void readRawString(Parser* parser)
 
   count -= (offset > count) ? count : offset;
 
-  parser->next.value = wrenNewStringLength(parser->vm, 
-                         ((char*)string.data) + offset, count);
-  
-  string.clear(parser->vm);
-  makeToken(parser, type);
+  parser->next.value = wrenNewString(parser->vm,
+                                     textOf(string).substr(offset, count));
+  makeToken(parser, TokenType::String);
 }
 
 // Finishes lexing a string literal.
 static void readString(Parser* parser)
 {
-  ByteBuffer string;
-  TokenType type = TOKEN_STRING;
-  string.init();
-  
+  ByteBuffer string(parser->vm);
+  TokenType type = TokenType::String;
+
   for (;;)
   {
     char c = nextChar(parser);
@@ -980,10 +959,6 @@ static void readString(Parser* parser)
     if (c == '\0')
     {
       lexError(parser, "Unterminated string.");
-
-      // Don't consume it if it isn't expected. Keeps us from reading past the
-      // end of an unterminated string.
-      parser->currentChar--;
       break;
     }
 
@@ -992,55 +967,55 @@ static void readString(Parser* parser)
       if (parser->numParens < MAX_INTERPOLATION_NESTING)
       {
         // TODO: Allow format string.
-        if (nextChar(parser) != '(') lexError(parser, "Expect '(' after '%%'.");
-        
+        if (nextChar(parser) != '(') lexError(parser, "Expect '(' after '%'.");
+
         parser->parens[parser->numParens++] = 1;
-        type = TOKEN_INTERPOLATION;
+        type = TokenType::Interpolation;
         break;
       }
 
-      lexError(parser, "Interpolation may only nest %d levels deep.",
+      lexError(parser, "Interpolation may only nest {} levels deep.",
                MAX_INTERPOLATION_NESTING);
     }
-    
+
     if (c == '\\')
     {
       switch (nextChar(parser))
       {
-        case '"':  string.write(parser->vm, '"'); break;
-        case '\\': string.write(parser->vm, '\\'); break;
-        case '%':  string.write(parser->vm, '%'); break;
-        case '0':  string.write(parser->vm, '\0'); break;
-        case 'a':  string.write(parser->vm, '\a'); break;
-        case 'b':  string.write(parser->vm, '\b'); break;
-        case 'e':  string.write(parser->vm, '\33'); break;
-        case 'f':  string.write(parser->vm, '\f'); break;
-        case 'n':  string.write(parser->vm, '\n'); break;
-        case 'r':  string.write(parser->vm, '\r'); break;
-        case 't':  string.write(parser->vm, '\t'); break;
+        case '"':  string.write('"'); break;
+        case '\\': string.write('\\'); break;
+        case '%':  string.write('%'); break;
+        case '0':  string.write('\0'); break;
+        case 'a':  string.write('\a'); break;
+        case 'b':  string.write('\b'); break;
+        case 'e':  string.write('\33'); break;
+        case 'f':  string.write('\f'); break;
+        case 'n':  string.write('\n'); break;
+        case 'r':  string.write('\r'); break;
+        case 't':  string.write('\t'); break;
         case 'u':  readUnicodeEscape(parser, &string, 4); break;
         case 'U':  readUnicodeEscape(parser, &string, 8); break;
-        case 'v':  string.write(parser->vm, '\v'); break;
+        case 'v':  string.write('\v'); break;
         case 'x':
-          string.write(parser->vm, (uint8_t)readHexEscape(parser, 2, "byte"));
+          string.write(readHexEscape(parser, 2, "byte"));
           break;
 
+        // The end of the source: the string is found unterminated next.
+        case '\0': break;
+
         default:
-          lexError(parser, "Invalid escape character '%c'.",
+          lexError(parser, "Invalid escape character '{}'.",
                    *(parser->currentChar - 1));
           break;
       }
     }
     else
     {
-      string.write(parser->vm, c);
+      string.write(c);
     }
   }
 
-  parser->next.value = wrenNewStringLength(parser->vm,
-                                              (char*)string.data, string.count);
-  
-  string.clear(parser->vm);
+  parser->next.value = wrenNewString(parser->vm, textOf(string));
   makeToken(parser, type);
 }
 
@@ -1051,11 +1026,11 @@ static void nextToken(Parser* parser)
   parser->current = parser->next;
 
   // If we are out of tokens, don't try to tokenize any more. We *do* still
-  // copy the TOKEN_EOF to previous so that code that expects it to be consumed
-  // will still work.
-  if (parser->next.type == TOKEN_EOF) return;
-  if (parser->current.type == TOKEN_EOF) return;
-  
+  // copy the TokenType::Eof to previous so that code that expects it to be
+  // consumed will still work.
+  if (parser->next.type == TokenType::Eof) return;
+  if (parser->current.type == TokenType::Eof) return;
+
   while (peekChar(parser) != '\0')
   {
     parser->tokenStart = parser->currentChar;
@@ -1066,9 +1041,9 @@ static void nextToken(Parser* parser)
       case '(':
         // If we are inside an interpolated expression, count the unmatched "(".
         if (parser->numParens > 0) parser->parens[parser->numParens - 1]++;
-        makeToken(parser, TOKEN_LEFT_PAREN);
+        makeToken(parser, TokenType::LeftParen);
         return;
-        
+
       case ')':
         // If we are inside an interpolated expression, count the ")".
         if (parser->numParens > 0 &&
@@ -1080,18 +1055,18 @@ static void nextToken(Parser* parser)
           readString(parser);
           return;
         }
-        
-        makeToken(parser, TOKEN_RIGHT_PAREN);
+
+        makeToken(parser, TokenType::RightParen);
         return;
-        
-      case '[': makeToken(parser, TOKEN_LEFT_BRACKET); return;
-      case ']': makeToken(parser, TOKEN_RIGHT_BRACKET); return;
-      case '{': makeToken(parser, TOKEN_LEFT_BRACE); return;
-      case '}': makeToken(parser, TOKEN_RIGHT_BRACE); return;
-      case ':': makeToken(parser, TOKEN_COLON); return;
-      case ',': makeToken(parser, TOKEN_COMMA); return;
-      case '*': makeToken(parser, TOKEN_STAR); return;
-      case '%': makeToken(parser, TOKEN_PERCENT); return;
+
+      case '[': makeToken(parser, TokenType::LeftBracket); return;
+      case ']': makeToken(parser, TokenType::RightBracket); return;
+      case '{': makeToken(parser, TokenType::LeftBrace); return;
+      case '}': makeToken(parser, TokenType::RightBrace); return;
+      case ':': makeToken(parser, TokenType::Colon); return;
+      case ',': makeToken(parser, TokenType::Comma); return;
+      case '*': makeToken(parser, TokenType::Star); return;
+      case '%': makeToken(parser, TokenType::Percent); return;
       case '#': {
         // Ignore shebang on the first line.
         if (parser->currentLine == 1 && peekChar(parser) == '!' && peekNextChar(parser) == '/')
@@ -1100,30 +1075,30 @@ static void nextToken(Parser* parser)
           break;
         }
         // Otherwise we treat it as a token
-        makeToken(parser, TOKEN_HASH); 
+        makeToken(parser, TokenType::Hash);
         return;
       }
-      case '^': makeToken(parser, TOKEN_CARET); return;
-      case '+': makeToken(parser, TOKEN_PLUS); return;
-      case '-': makeToken(parser, TOKEN_MINUS); return;
-      case '~': makeToken(parser, TOKEN_TILDE); return;
-      case '?': makeToken(parser, TOKEN_QUESTION); return;
-        
-      case '|': twoCharToken(parser, '|', TOKEN_PIPEPIPE, TOKEN_PIPE); return;
-      case '&': twoCharToken(parser, '&', TOKEN_AMPAMP, TOKEN_AMP); return;
-      case '=': twoCharToken(parser, '=', TOKEN_EQEQ, TOKEN_EQ); return;
-      case '!': twoCharToken(parser, '=', TOKEN_BANGEQ, TOKEN_BANG); return;
-        
+      case '^': makeToken(parser, TokenType::Caret); return;
+      case '+': makeToken(parser, TokenType::Plus); return;
+      case '-': makeToken(parser, TokenType::Minus); return;
+      case '~': makeToken(parser, TokenType::Tilde); return;
+      case '?': makeToken(parser, TokenType::Question); return;
+
+      case '|': twoCharToken(parser, '|', TokenType::PipePipe, TokenType::Pipe); return;
+      case '&': twoCharToken(parser, '&', TokenType::AmpAmp, TokenType::Amp); return;
+      case '=': twoCharToken(parser, '=', TokenType::EqEq, TokenType::Eq); return;
+      case '!': twoCharToken(parser, '=', TokenType::BangEq, TokenType::Bang); return;
+
       case '.':
         if (matchChar(parser, '.'))
         {
-          twoCharToken(parser, '.', TOKEN_DOTDOTDOT, TOKEN_DOTDOT);
+          twoCharToken(parser, '.', TokenType::DotDotDot, TokenType::DotDot);
           return;
         }
-        
-        makeToken(parser, TOKEN_DOT);
+
+        makeToken(parser, TokenType::Dot);
         return;
-        
+
       case '/':
         if (matchChar(parser, '/'))
         {
@@ -1137,33 +1112,33 @@ static void nextToken(Parser* parser)
           break;
         }
 
-        makeToken(parser, TOKEN_SLASH);
+        makeToken(parser, TokenType::Slash);
         return;
 
       case '<':
         if (matchChar(parser, '<'))
         {
-          makeToken(parser, TOKEN_LTLT);
+          makeToken(parser, TokenType::LtLt);
         }
         else
         {
-          twoCharToken(parser, '=', TOKEN_LTEQ, TOKEN_LT);
+          twoCharToken(parser, '=', TokenType::LtEq, TokenType::Lt);
         }
         return;
 
       case '>':
         if (matchChar(parser, '>'))
         {
-          makeToken(parser, TOKEN_GTGT);
+          makeToken(parser, TokenType::GtGt);
         }
         else
         {
-          twoCharToken(parser, '=', TOKEN_GTEQ, TOKEN_GT);
+          twoCharToken(parser, '=', TokenType::GtEq, TokenType::Gt);
         }
         return;
 
       case '\n':
-        makeToken(parser, TOKEN_LINE);
+        makeToken(parser, TokenType::Line);
         return;
 
       case ' ':
@@ -1187,7 +1162,8 @@ static void nextToken(Parser* parser)
       }
       case '_':
         readName(parser,
-                 peekChar(parser) == '_' ? TOKEN_STATIC_FIELD : TOKEN_FIELD, c);
+                 peekChar(parser) == '_' ? TokenType::StaticField
+                                         : TokenType::Field);
         return;
 
       case '0':
@@ -1203,7 +1179,7 @@ static void nextToken(Parser* parser)
       default:
         if (isName(c))
         {
-          readName(parser, TOKEN_NAME, c);
+          readName(parser, TokenType::Name);
         }
         else if (isDigit(c))
         {
@@ -1213,7 +1189,7 @@ static void nextToken(Parser* parser)
         {
           if (c >= 32 && c <= 126)
           {
-            lexError(parser, "Invalid character '%c'.", c);
+            lexError(parser, "Invalid character '{}'.", c);
           }
           else
           {
@@ -1221,10 +1197,10 @@ static void nextToken(Parser* parser)
             // bytes. Since there are no non-ASCII byte values that are
             // meaningful code units in Wren, the lexer works on raw bytes,
             // even though the source code and console output are UTF-8.
-            lexError(parser, "Invalid byte 0x%x.", (uint8_t)c);
+            lexError(parser, "Invalid byte 0x{:x}.", static_cast<uint8_t>(c));
           }
-          parser->next.type = TOKEN_ERROR;
-          parser->next.length = 0;
+          parser->next.type = TokenType::Error;
+          parser->next.text = {};
         }
         return;
     }
@@ -1232,7 +1208,7 @@ static void nextToken(Parser* parser)
 
   // If we get here, we're out of source, so just make EOF tokens.
   parser->tokenStart = parser->currentChar;
-  makeToken(parser, TOKEN_EOF);
+  makeToken(parser, TokenType::Eof);
 }
 
 // Parsing ---------------------------------------------------------------------
@@ -1261,7 +1237,7 @@ static bool match(Compiler* compiler, TokenType expected)
 
 // Consumes the current token. Emits an error if its type is not [expected].
 static void consume(Compiler* compiler, TokenType expected,
-                    const char* errorMessage)
+                    std::string_view errorMessage)
 {
   nextToken(compiler->parser);
   if (compiler->parser->previous.type != expected)
@@ -1277,9 +1253,9 @@ static void consume(Compiler* compiler, TokenType expected,
 // Matches one or more newlines. Returns true if at least one was found.
 static bool matchLine(Compiler* compiler)
 {
-  if (!match(compiler, TOKEN_LINE)) return false;
+  if (!match(compiler, TokenType::Line)) return false;
 
-  while (match(compiler, TOKEN_LINE));
+  while (match(compiler, TokenType::Line));
   return true;
 }
 
@@ -1291,14 +1267,14 @@ static void ignoreNewlines(Compiler* compiler)
 
 // Consumes the current token. Emits an error if it is not a newline. Then
 // discards any duplicate newlines following it.
-static void consumeLine(Compiler* compiler, const char* errorMessage)
+static void consumeLine(Compiler* compiler, std::string_view errorMessage)
 {
-  consume(compiler, TOKEN_LINE, errorMessage);
+  consume(compiler, TokenType::Line, errorMessage);
   ignoreNewlines(compiler);
 }
 
 static void allowLineBeforeDot(Compiler* compiler) {
-  if (peek(compiler) == TOKEN_LINE && peekNext(compiler) == TOKEN_DOT) {
+  if (peek(compiler) == TokenType::Line && peekNext(compiler) == TokenType::Dot) {
     nextToken(compiler->parser);
   }
 }
@@ -1308,12 +1284,12 @@ static void allowLineBeforeDot(Compiler* compiler) {
 // Emits one single-byte argument. Returns its index.
 static int emitByte(Compiler* compiler, int byte)
 {
-  compiler->fn->code.write(compiler->parser->vm, (uint8_t)byte);
-  
+  compiler->fn->code.write(static_cast<uint8_t>(byte));
+
   // Assume the instruction is associated with the most recently consumed token.
-  compiler->fn->debug->sourceLines.write(compiler->parser->vm,
-                                         compiler->parser->previous.line);
-  
+  compiler->fn->debug->sourceLines.write(
+      compiler->parser->previous.line);
+
   return compiler->fn->code.count - 1;
 }
 
@@ -1321,7 +1297,7 @@ static int emitByte(Compiler* compiler, int byte)
 static void emitOp(Compiler* compiler, Code instruction)
 {
   emitByte(compiler, instruction);
-  
+
   // Keep track of the stack's high water mark.
   compiler->numSlots += stackEffects[instruction];
   if (compiler->numSlots > compiler->fn->maxSlots)
@@ -1368,33 +1344,29 @@ static int emitJump(Compiler* compiler, Code instruction)
 static void emitConstant(Compiler* compiler, Value value)
 {
   int constant = addConstant(compiler, value);
-  
+
   // Compile the code to load the constant.
   emitShortArg(compiler, CODE_CONSTANT, constant);
 }
 
 // Create a new local variable with [name]. Assumes the current scope is local
 // and the name is unique.
-static int addLocal(Compiler* compiler, const char* name, int length)
+static int addLocal(Compiler* compiler, std::string_view name)
 {
-  Local* local = &compiler->locals[compiler->numLocals];
-  local->name = name;
-  local->length = length;
-  local->depth = compiler->scopeDepth;
-  local->isUpvalue = false;
+  compiler->locals[compiler->numLocals] = {name, compiler->scopeDepth, false};
   return compiler->numLocals++;
 }
 
 // Declares a variable in the current scope whose name is the given token.
 //
 // If [token] is `nullptr`, uses the previously consumed token. Returns its symbol.
-static int declareVariable(Compiler* compiler, Token* token)
+static int declareVariable(Compiler* compiler, const Token* token)
 {
   if (token == nullptr) token = &compiler->parser->previous;
 
-  if (token->length > MAX_VARIABLE_NAME)
+  if (token->text.size() > MAX_VARIABLE_NAME)
   {
-    error(compiler, "Variable name cannot be longer than %d characters.",
+    error(compiler, "Variable name cannot be longer than {} characters.",
           MAX_VARIABLE_NAME);
   }
 
@@ -1402,10 +1374,9 @@ static int declareVariable(Compiler* compiler, Token* token)
   if (compiler->scopeDepth == -1)
   {
     int line = -1;
-    int symbol = wrenDefineVariable(compiler->parser->vm,
+    int symbol = wrenDefineVariable(compiler->vm(),
                                     compiler->parser->module,
-                                    token->start, token->length,
-                                    NULL_VAL, &line);
+                                    token->text, NULL_VAL, &line);
 
     if (symbol == -1)
     {
@@ -1418,8 +1389,8 @@ static int declareVariable(Compiler* compiler, Token* token)
     else if (symbol == -3)
     {
       error(compiler,
-        "Variable '%.*s' referenced before this definition (first use at line %d).",
-        token->length, token->start, line);
+        "Variable '{}' referenced before this definition (first use at line {}).",
+        token->text, line);
     }
 
     return symbol;
@@ -1434,8 +1405,7 @@ static int declareVariable(Compiler* compiler, Token* token)
     // Once we escape this scope and hit an outer one, we can stop.
     if (local->depth < compiler->scopeDepth) break;
 
-    if (local->length == token->length &&
-        memcmp(local->name, token->start, token->length) == 0)
+    if (local->name == token->text)
     {
       error(compiler, "Variable is already declared in this scope.");
       return i;
@@ -1444,19 +1414,19 @@ static int declareVariable(Compiler* compiler, Token* token)
 
   if (compiler->numLocals == MAX_LOCALS)
   {
-    error(compiler, "Cannot declare more than %d variables in one scope.",
+    error(compiler, "Cannot declare more than {} variables in one scope.",
           MAX_LOCALS);
     return -1;
   }
 
-  return addLocal(compiler, token->start, token->length);
+  return addLocal(compiler, token->text);
 }
 
 // Parses a name token and declares a variable in the current scope with that
 // name. Returns its slot.
 static int declareNamedVariable(Compiler* compiler)
 {
-  consume(compiler, TOKEN_NAME, "Expect variable name.");
+  consume(compiler, TokenType::Name, "Expect variable name.");
   return declareVariable(compiler, nullptr);
 }
 
@@ -1505,7 +1475,6 @@ static int discardLocals(Compiler* compiler, int depth)
     {
       emitByte(compiler, CODE_POP);
     }
-    
 
     local--;
   }
@@ -1526,17 +1495,13 @@ static void popScope(Compiler* compiler)
 
 // Attempts to look up the name in the local variables of [compiler]. If found,
 // returns its index, otherwise returns -1.
-static int resolveLocal(Compiler* compiler, const char* name, int length)
+static int resolveLocal(Compiler* compiler, std::string_view name)
 {
   // Look it up in the local scopes. Look in reverse order so that the most
   // nested variable is found first and shadows outer ones.
   for (int i = compiler->numLocals - 1; i >= 0; i--)
   {
-    if (compiler->locals[i].length == length &&
-        memcmp(name, compiler->locals[i].name, length) == 0)
-    {
-      return i;
-    }
+    if (compiler->locals[i].name == name) return i;
   }
 
   return -1;
@@ -1555,8 +1520,14 @@ static int addUpvalue(Compiler* compiler, bool isLocal, int index)
   }
 
   // If we got here, it's a new upvalue.
-  compiler->upvalues[compiler->fn->numUpvalues].isLocal = isLocal;
-  compiler->upvalues[compiler->fn->numUpvalues].index = index;
+  if (compiler->fn->numUpvalues == MAX_UPVALUES)
+  {
+    error(compiler, "Function may not close over more than {} variables.",
+          MAX_UPVALUES);
+    return 0;
+  }
+
+  compiler->upvalues[compiler->fn->numUpvalues] = {isLocal, index};
   return compiler->fn->numUpvalues++;
 }
 
@@ -1571,17 +1542,17 @@ static int addUpvalue(Compiler* compiler, bool isLocal, int index)
 //
 // If it reaches a method boundary, this stops and returns -1 since methods do
 // not close over local variables.
-static int findUpvalue(Compiler* compiler, const char* name, int length)
+static int findUpvalue(Compiler* compiler, std::string_view name)
 {
   // If we are at the top level, we didn't find it.
   if (compiler->parent == nullptr) return -1;
-  
+
   // If we hit the method boundary (and the name isn't a static field), then
   // stop looking for it. We'll instead treat it as a self send.
-  if (name[0] != '_' && compiler->parent->enclosingClass != nullptr) return -1;
-  
+  if (!name.starts_with('_') && compiler->parent->enclosingClass != nullptr) return -1;
+
   // See if it's a local variable in the immediately enclosing function.
-  int local = resolveLocal(compiler->parent, name, length);
+  int local = resolveLocal(compiler->parent, name);
   if (local != -1)
   {
     // Mark the local as an upvalue so we know to close it when it goes out of
@@ -1597,7 +1568,7 @@ static int findUpvalue(Compiler* compiler, const char* name, int length)
   // intermediate functions to get from the function where a local is declared
   // all the way into the possibly deeply nested function that is closing over
   // it.
-  int upvalue = findUpvalue(compiler->parent, name, length);
+  int upvalue = findUpvalue(compiler->parent, name);
   if (upvalue != -1)
   {
     return addUpvalue(compiler, false, upvalue);
@@ -1612,32 +1583,31 @@ static int findUpvalue(Compiler* compiler, const char* name, int length)
 // Returns the variable either in local scope, or the enclosing function's
 // upvalue list. Does not search the module scope. Returns a variable with
 // index -1 if not found.
-static Variable resolveNonmodule(Compiler* compiler,
-                                 const char* name, int length)
+static Variable resolveNonmodule(Compiler* compiler, std::string_view name)
 {
   // Look it up in the local scopes.
   Variable variable;
-  variable.scope = SCOPE_LOCAL;
-  variable.index = resolveLocal(compiler, name, length);
+  variable.scope = Scope::Local;
+  variable.index = resolveLocal(compiler, name);
   if (variable.index != -1) return variable;
 
   // Tt's not a local, so guess that it's an upvalue.
-  variable.scope = SCOPE_UPVALUE;
-  variable.index = findUpvalue(compiler, name, length);
+  variable.scope = Scope::Upvalue;
+  variable.index = findUpvalue(compiler, name);
   return variable;
 }
 
 // Look up [name] in the current scope to see what variable it refers to.
 // Returns the variable either in module scope, local scope, or the enclosing
 // function's upvalue list. Returns a variable with index -1 if not found.
-static Variable resolveName(Compiler* compiler, const char* name, int length)
+static Variable resolveName(Compiler* compiler, std::string_view name)
 {
-  Variable variable = resolveNonmodule(compiler, name, length);
+  Variable variable = resolveNonmodule(compiler, name);
   if (variable.index != -1) return variable;
 
-  variable.scope = SCOPE_MODULE;
-  variable.index = wrenSymbolTableFind(&compiler->parser->module->variableNames,
-                                       name, length);
+  variable.scope = Scope::Module;
+  variable.index = wrenSymbolTableFind(compiler->parser->module->variableNames,
+                                       name);
   return variable;
 }
 
@@ -1645,7 +1615,7 @@ static void loadLocal(Compiler* compiler, int slot)
 {
   if (slot <= 8)
   {
-    emitOp(compiler, (Code)(CODE_LOAD_LOCAL_0 + slot));
+    emitOp(compiler, static_cast<Code>(CODE_LOAD_LOCAL_0 + slot));
     return;
   }
 
@@ -1655,27 +1625,21 @@ static void loadLocal(Compiler* compiler, int slot)
 // Finishes [compiler], which is compiling a function, method, or chunk of top
 // level code. If there is a parent compiler, then this emits code in the
 // parent compiler to load the resulting function.
-static ObjFn* endCompiler(Compiler* compiler,
-                          const char* debugName, int debugNameLength)
+static ObjFn* endCompiler(Compiler* compiler, std::string_view debugName)
 {
   // If we hit an error, don't finish the function since it's borked anyway.
-  if (compiler->parser->hasError)
-  {
-    compiler->parser->vm->compiler = compiler->parent;
-    return nullptr;
-  }
+  if (compiler->parser->hasError) return nullptr;
 
   // Mark the end of the bytecode. Since it may contain multiple early returns,
   // we can't rely on CODE_RETURN to tell us we're at the end.
   emitOp(compiler, CODE_END);
 
-  wrenFunctionBindName(compiler->parser->vm, compiler->fn,
-                       debugName, debugNameLength);
-  
+  wrenFunctionBindName(compiler->vm(), compiler->fn, debugName);
+
   // In the function that contains this one, load the resulting function object.
   if (compiler->parent != nullptr)
   {
-    int constant = addConstant(compiler->parent, OBJ_VAL(compiler->fn));
+    int constant = addConstant(compiler->parent, Value(compiler->fn));
 
     // Wrap the function in a closure. We do this even if it has no upvalues so
     // that the VM can uniformly assume all called objects are closures. This
@@ -1693,11 +1657,8 @@ static ObjFn* endCompiler(Compiler* compiler,
     }
   }
 
-  // Pop this compiler off the stack.
-  compiler->parser->vm->compiler = compiler->parent;
-  
   #if WREN_DEBUG_DUMP_COMPILED_CODE
-    wrenDumpCode(compiler->parser->vm, compiler->fn);
+    wrenDumpCode(compiler->vm(), compiler->fn);
   #endif
 
   return compiler->fn;
@@ -1705,27 +1666,27 @@ static ObjFn* endCompiler(Compiler* compiler,
 
 // Grammar ---------------------------------------------------------------------
 
-enum Precedence
+enum class Precedence
 {
-  PREC_NONE,
-  PREC_LOWEST,
-  PREC_ASSIGNMENT,    // =
-  PREC_CONDITIONAL,   // ?:
-  PREC_LOGICAL_OR,    // ||
-  PREC_LOGICAL_AND,   // &&
-  PREC_EQUALITY,      // == !=
-  PREC_IS,            // is
-  PREC_COMPARISON,    // < > <= >=
-  PREC_BITWISE_OR,    // |
-  PREC_BITWISE_XOR,   // ^
-  PREC_BITWISE_AND,   // &
-  PREC_BITWISE_SHIFT, // << >>
-  PREC_RANGE,         // .. ...
-  PREC_TERM,          // + -
-  PREC_FACTOR,        // * / %
-  PREC_UNARY,         // unary - ! ~
-  PREC_CALL,          // . () []
-  PREC_PRIMARY
+  None,
+  Lowest,
+  Assignment,    // =
+  Conditional,   // ?:
+  LogicalOr,     // ||
+  LogicalAnd,    // &&
+  Equality,      // == !=
+  Is,            // is
+  Comparison,    // < > <= >=
+  BitwiseOr,     // |
+  BitwiseXor,    // ^
+  BitwiseAnd,    // &
+  BitwiseShift, // << >>
+  Range,         // .. ...
+  Term,          // + -
+  Factor,        // * / %
+  Unary,         // unary - ! ~
+  Call,          // . () []
+  Primary
 };
 
 using GrammarFn = void (*)(Compiler*, bool canAssign);
@@ -1734,15 +1695,21 @@ using SignatureFn = void (*)(Compiler* compiler, Signature* signature);
 
 struct GrammarRule
 {
-  GrammarFn prefix;
-  GrammarFn infix;
-  SignatureFn method;
-  Precedence precedence;
-  const char* name;
+  GrammarFn prefix = nullptr;
+  GrammarFn infix = nullptr;
+  SignatureFn method = nullptr;
+  Precedence precedence = Precedence::None;
+  std::string_view name = {};
 };
 
+// The precedence one step tighter than [precedence].
+static constexpr Precedence tighter(Precedence precedence)
+{
+  return static_cast<Precedence>(std::to_underlying(precedence) + 1);
+}
+
 // Forward declarations since the grammar is recursive.
-static GrammarRule* getRule(TokenType type);
+static const GrammarRule& getRule(TokenType type);
 static void expression(Compiler* compiler);
 static void statement(Compiler* compiler);
 static void definition(Compiler* compiler);
@@ -1754,10 +1721,10 @@ static void patchJump(Compiler* compiler, int offset)
 {
   // -2 to adjust for the bytecode for the jump offset itself.
   int jump = compiler->fn->code.count - offset - 2;
-  if (jump > MAX_JUMP) error(compiler, "Too much code to jump over.");
+  if (jump >= MAX_JUMP) error(compiler, "Too much code to jump over.");
 
-  compiler->fn->code.data[offset] = (jump >> 8) & 0xff;
-  compiler->fn->code.data[offset + 1] = jump & 0xff;
+  compiler->fn->code[offset] = (jump >> 8) & 0xff;
+  compiler->fn->code[offset + 1] = jump & 0xff;
 }
 
 // Parses a block body, after the initial "{" has been consumed.
@@ -1768,18 +1735,18 @@ static void patchJump(Compiler* compiler, int offset)
 static bool finishBlock(Compiler* compiler)
 {
   // Empty blocks do nothing.
-  if (match(compiler, TOKEN_RIGHT_BRACE)) return false;
+  if (match(compiler, TokenType::RightBrace)) return false;
 
   // If there's no line after the "{", it's a single-expression body.
   if (!matchLine(compiler))
   {
     expression(compiler);
-    consume(compiler, TOKEN_RIGHT_BRACE, "Expect '}' at end of block.");
+    consume(compiler, TokenType::RightBrace, "Expect '}' at end of block.");
     return true;
   }
 
   // Empty blocks (with just a newline inside) do nothing.
-  if (match(compiler, TOKEN_RIGHT_BRACE)) return false;
+  if (match(compiler, TokenType::RightBrace)) return false;
 
   // Compile the definition list.
   do
@@ -1787,9 +1754,9 @@ static bool finishBlock(Compiler* compiler)
     definition(compiler);
     consumeLine(compiler, "Expect newline after statement.");
   }
-  while (peek(compiler) != TOKEN_RIGHT_BRACE && peek(compiler) != TOKEN_EOF);
-  
-  consume(compiler, TOKEN_RIGHT_BRACE, "Expect '}' at end of block.");
+  while (peek(compiler) != TokenType::RightBrace && peek(compiler) != TokenType::Eof);
+
+  consume(compiler, TokenType::RightBrace, "Expect '}' at end of block.");
   return false;
 }
 
@@ -1826,7 +1793,7 @@ static void validateNumParameters(Compiler* compiler, int numArgs)
   {
     // Only show an error at exactly max + 1 so that we can keep parsing the
     // parameters and minimize cascaded errors.
-    error(compiler, "Methods cannot have more than %d parameters.",
+    error(compiler, "Methods cannot have more than {} parameters.",
           MAX_PARAMETERS);
   }
 }
@@ -1843,118 +1810,111 @@ static void finishParameterList(Compiler* compiler, Signature* signature)
     // Define a local variable in the method for the parameter.
     declareNamedVariable(compiler);
   }
-  while (match(compiler, TOKEN_COMMA));
+  while (match(compiler, TokenType::Comma));
 }
 
-// Gets the symbol for a method [name] with [length].
-static int methodSymbol(Compiler* compiler, const char* name, int length)
+// Gets the symbol for a method called [name].
+static int methodSymbol(Compiler* compiler, std::string_view name)
 {
-  int symbol = wrenSymbolTableEnsure(compiler->parser->vm,
-      &compiler->parser->vm->methodNames, name, length);
+  int symbol = compiler->vm()->methodSymbol(name);
 
-  if (symbol > MAX_METHODS) {
-    error(compiler, "Method limit of %d reached.", MAX_METHODS);
+  if (symbol > MAX_METHODS)
+  {
+    error(compiler, "Method limit of {} reached.", MAX_METHODS);
   }
 
   return symbol;
 }
 
-// Appends characters to [name] (and updates [length]) for [numParams] "_"
-// surrounded by [leftBracket] and [rightBracket].
-static void signatureParameterList(char name[MAX_METHOD_SIGNATURE], int* length,
-                                   int numParams, char leftBracket, char rightBracket)
+// The full name of a method, like "foo(_,_)".
+class SignatureText
 {
-  name[(*length)++] = leftBracket;
+public:
+  explicit SignatureText(const Signature& signature);
 
-  // This function may be called with too many parameters. When that happens,
-  // a compile error has already been reported, but we need to make sure we
-  // don't overflow the string too, hence the MAX_PARAMETERS check.
-  for (int i = 0; i < numParams && i < MAX_PARAMETERS; i++)
+  // [numParams] "_" surrounded by [leftBracket] and [rightBracket].
+  void appendParameters(int numParams, char leftBracket, char rightBracket)
   {
-    if (i > 0) name[(*length)++] = ',';
-    name[(*length)++] = '_';
+    append({&leftBracket, 1});
+
+    // This function may be called with too many parameters. When that happens,
+    // a compile error has already been reported, but we need to make sure we
+    // don't overflow the string too, hence the MAX_PARAMETERS check.
+    for (int i = 0; i < numParams && i < MAX_PARAMETERS; i++)
+    {
+      append(i > 0 ? ",_" : "_");
+    }
+
+    append({&rightBracket, 1});
   }
-  name[(*length)++] = rightBracket;
-}
 
-// Fills [name] with the stringified version of [signature] and updates
-// [length] to the resulting length.
-static void signatureToString(Signature* signature,
-                              char name[MAX_METHOD_SIGNATURE], int* length)
-{
-  *length = 0;
-
-  // Build the full name from the signature.
-  memcpy(name + *length, signature->name, signature->length);
-  *length += signature->length;
-
-  switch (signature->type)
+  void append(std::string_view text)
   {
-    case SIG_METHOD:
-      signatureParameterList(name, length, signature->arity, '(', ')');
+    ASSERT(length_ + text.size() <= sizeof(text_), "Signature too long.");
+    length_ += text.copy(text_ + length_, sizeof(text_) - length_);
+  }
+
+  operator std::string_view() const { return {text_, length_}; }
+
+private:
+  // With room for what debug messages and attributes add to it.
+  char text_[MAX_METHOD_SIGNATURE + 32];
+  size_t length_ = 0;
+};
+
+SignatureText::SignatureText(const Signature& signature)
+{
+  if (signature.type == SignatureType::Initializer) append("init ");
+  append(signature.name);
+
+  switch (signature.type)
+  {
+    case SignatureType::Method:
+    case SignatureType::Initializer:
+      appendParameters(signature.arity, '(', ')');
       break;
 
-    case SIG_GETTER:
+    case SignatureType::Getter:
       // The signature is just the name.
       break;
 
-    case SIG_SETTER:
-      name[(*length)++] = '=';
-      signatureParameterList(name, length, 1, '(', ')');
+    case SignatureType::Setter:
+      append("=");
+      appendParameters(1, '(', ')');
       break;
 
-    case SIG_SUBSCRIPT:
-      signatureParameterList(name, length, signature->arity, '[', ']');
+    case SignatureType::Subscript:
+      appendParameters(signature.arity, '[', ']');
       break;
 
-    case SIG_SUBSCRIPT_SETTER:
-      signatureParameterList(name, length, signature->arity - 1, '[', ']');
-      name[(*length)++] = '=';
-      signatureParameterList(name, length, 1, '(', ')');
-      break;
-      
-    case SIG_INITIALIZER:
-      memcpy(name, "init ", 5);
-      memcpy(name + 5, signature->name, signature->length);
-      *length = 5 + signature->length;
-      signatureParameterList(name, length, signature->arity, '(', ')');
+    case SignatureType::SubscriptSetter:
+      appendParameters(signature.arity - 1, '[', ']');
+      append("=");
+      appendParameters(1, '(', ')');
       break;
   }
-
-  name[*length] = '\0';
 }
 
 // Gets the symbol for a method with [signature].
-static int signatureSymbol(Compiler* compiler, Signature* signature)
+static int signatureSymbol(Compiler* compiler, const Signature& signature)
 {
-  // Build the full name from the signature.
-  char name[MAX_METHOD_SIGNATURE];
-  int length;
-  signatureToString(signature, name, &length);
-
-  return methodSymbol(compiler, name, length);
+  return methodSymbol(compiler, SignatureText(signature));
 }
 
 // Returns a signature with [type] whose name is from the last consumed token.
 static Signature signatureFromToken(Compiler* compiler, SignatureType type)
 {
-  Signature signature;
-  
   // Get the token for the method name.
-  Token* token = &compiler->parser->previous;
-  signature.name = token->start;
-  signature.length = token->length;
-  signature.type = type;
-  signature.arity = 0;
+  std::string_view name = compiler->parser->previous.text;
 
-  if (signature.length > MAX_METHOD_NAME)
+  if (name.size() > MAX_METHOD_NAME)
   {
-    error(compiler, "Method names cannot be longer than %d characters.",
+    error(compiler, "Method names cannot be longer than {} characters.",
           MAX_METHOD_NAME);
-    signature.length = MAX_METHOD_NAME;
+    name = name.substr(0, MAX_METHOD_NAME);
   }
-  
-  return signature;
+
+  return {name, type};
 }
 
 // Parses a comma-separated list of arguments. Modifies [signature] to include
@@ -1967,7 +1927,7 @@ static void finishArgumentList(Compiler* compiler, Signature* signature)
     validateNumParameters(compiler, ++signature->arity);
     expression(compiler);
   }
-  while (match(compiler, TOKEN_COMMA));
+  while (match(compiler, TokenType::Comma));
 
   // Allow a newline before the closing delimiter.
   ignoreNewlines(compiler);
@@ -1975,10 +1935,14 @@ static void finishArgumentList(Compiler* compiler, Signature* signature)
 
 // Compiles a method call with [signature] using [instruction].
 static void callSignature(Compiler* compiler, Code instruction,
-                          Signature* signature)
+                          const Signature& signature)
 {
   int symbol = signatureSymbol(compiler, signature);
-  emitShortArg(compiler, (Code)(instruction + signature->arity), symbol);
+
+  // An error has been reported already if there are too many arguments, but
+  // there has to be an instruction.
+  int numArgs = std::min(signature.arity, MAX_PARAMETERS);
+  emitShortArg(compiler, static_cast<Code>(instruction + numArgs), symbol);
 
   if (instruction == CODE_SUPER_0)
   {
@@ -1994,12 +1958,11 @@ static void callSignature(Compiler* compiler, Code instruction,
   }
 }
 
-// Compiles a method call with [numArgs] for a method with [name] with [length].
-static void callMethod(Compiler* compiler, int numArgs, const char* name,
-                       int length)
+// Compiles a method call with [numArgs] for a method with [name].
+static void callMethod(Compiler* compiler, int numArgs, std::string_view name)
 {
-  int symbol = methodSymbol(compiler, name, length);
-  emitShortArg(compiler, (Code)(CODE_CALL_0 + numArgs), symbol);
+  emitShortArg(compiler, static_cast<Code>(CODE_CALL_0 + numArgs),
+               methodSymbol(compiler, name));
 }
 
 // Compiles an (optional) argument list for a method call with [methodSignature]
@@ -2009,42 +1972,41 @@ static void methodCall(Compiler* compiler, Code instruction,
 {
   // Make a new signature that contains the updated arity and type based on
   // the arguments we find.
-  Signature called = { signature->name, signature->length, SIG_GETTER, 0 };
+  Signature called = {signature->name, SignatureType::Getter};
 
   // Parse the argument list, if any.
-  if (match(compiler, TOKEN_LEFT_PAREN))
+  if (match(compiler, TokenType::LeftParen))
   {
-    called.type = SIG_METHOD;
+    called.type = SignatureType::Method;
 
     // Allow new line before an empty argument list
     ignoreNewlines(compiler);
 
     // Allow empty an argument list.
-    if (peek(compiler) != TOKEN_RIGHT_PAREN)
+    if (peek(compiler) != TokenType::RightParen)
     {
       finishArgumentList(compiler, &called);
     }
-    consume(compiler, TOKEN_RIGHT_PAREN, "Expect ')' after arguments.");
+    consume(compiler, TokenType::RightParen, "Expect ')' after arguments.");
   }
 
   // Parse the block argument, if any.
-  if (match(compiler, TOKEN_LEFT_BRACE))
+  if (match(compiler, TokenType::LeftBrace))
   {
     // Include the block argument in the arity.
-    called.type = SIG_METHOD;
+    called.type = SignatureType::Method;
     called.arity++;
 
-    Compiler fnCompiler;
-    initCompiler(&fnCompiler, compiler->parser, compiler, false);
+    Compiler fnCompiler(compiler->parser, compiler, false);
 
     // Make a dummy signature to track the arity.
-    Signature fnSignature = { "", 0, SIG_METHOD, 0 };
+    Signature fnSignature = {"", SignatureType::Method};
 
     // Parse the parameter list, if any.
-    if (match(compiler, TOKEN_PIPE))
+    if (match(compiler, TokenType::Pipe))
     {
       finishParameterList(&fnCompiler, &fnSignature);
-      consume(compiler, TOKEN_PIPE, "Expect '|' after function parameters.");
+      consume(compiler, TokenType::Pipe, "Expect '|' after function parameters.");
     }
 
     fnCompiler.fn->arity = fnSignature.arity;
@@ -2052,29 +2014,27 @@ static void methodCall(Compiler* compiler, Code instruction,
     finishBody(&fnCompiler);
 
     // Name the function based on the method its passed to.
-    char blockName[MAX_METHOD_SIGNATURE + 15];
-    int blockLength;
-    signatureToString(&called, blockName, &blockLength);
-    memmove(blockName + blockLength, " block argument", 16);
+    SignatureText blockName(called);
+    blockName.append(" block argument");
 
-    endCompiler(&fnCompiler, blockName, blockLength + 15);
+    endCompiler(&fnCompiler, blockName);
   }
 
   // TODO: Allow Grace-style mixfix methods?
 
   // If this is a super() call for an initializer, make sure we got an actual
   // argument list.
-  if (signature->type == SIG_INITIALIZER)
+  if (signature->type == SignatureType::Initializer)
   {
-    if (called.type != SIG_METHOD)
+    if (called.type != SignatureType::Method)
     {
       error(compiler, "A superclass constructor must have an argument list.");
     }
-    
-    called.type = SIG_INITIALIZER;
+
+    called.type = SignatureType::Initializer;
   }
-  
-  callSignature(compiler, instruction, &called);
+
+  callSignature(compiler, instruction, called);
 }
 
 // Compiles a call whose name is the previously consumed token. This includes
@@ -2082,19 +2042,19 @@ static void methodCall(Compiler* compiler, Code instruction,
 static void namedCall(Compiler* compiler, bool canAssign, Code instruction)
 {
   // Get the token for the method name.
-  Signature signature = signatureFromToken(compiler, SIG_GETTER);
+  Signature signature = signatureFromToken(compiler, SignatureType::Getter);
 
-  if (canAssign && match(compiler, TOKEN_EQ))
+  if (canAssign && match(compiler, TokenType::Eq))
   {
     ignoreNewlines(compiler);
 
     // Build the setter signature.
-    signature.type = SIG_SETTER;
+    signature.type = SignatureType::Setter;
     signature.arity = 1;
 
     // Compile the assigned value.
     expression(compiler);
-    callSignature(compiler, instruction, &signature);
+    callSignature(compiler, instruction, signature);
   }
   else
   {
@@ -2108,13 +2068,13 @@ static void loadVariable(Compiler* compiler, Variable variable)
 {
   switch (variable.scope)
   {
-    case SCOPE_LOCAL:
+    case Scope::Local:
       loadLocal(compiler, variable.index);
       break;
-    case SCOPE_UPVALUE:
+    case Scope::Upvalue:
       emitByteArg(compiler, CODE_LOAD_UPVALUE, variable.index);
       break;
-    case SCOPE_MODULE:
+    case Scope::Module:
       emitShortArg(compiler, CODE_LOAD_MODULE_VAR, variable.index);
       break;
     default:
@@ -2126,14 +2086,14 @@ static void loadVariable(Compiler* compiler, Variable variable)
 // functions defined inside methods.
 static void loadThis(Compiler* compiler)
 {
-  loadVariable(compiler, resolveNonmodule(compiler, "this", 4));
+  loadVariable(compiler, resolveNonmodule(compiler, "this"));
 }
 
 // Pushes the value for a module-level variable implicitly imported from core.
-static void loadCoreVariable(Compiler* compiler, const char* name)
+static void loadCoreVariable(Compiler* compiler, std::string_view name)
 {
-  int symbol = wrenSymbolTableFind(&compiler->parser->module->variableNames,
-                                   name, strlen(name));
+  int symbol = wrenSymbolTableFind(compiler->parser->module->variableNames,
+                                   name);
   ASSERT(symbol != -1, "Should have already defined core name.");
   emitShortArg(compiler, CODE_LOAD_MODULE_VAR, symbol);
 }
@@ -2142,7 +2102,7 @@ static void loadCoreVariable(Compiler* compiler, const char* name)
 static void grouping(Compiler* compiler, bool canAssign)
 {
   expression(compiler);
-  consume(compiler, TOKEN_RIGHT_PAREN, "Expect ')' after expression.");
+  consume(compiler, TokenType::RightParen, "Expect ')' after expression.");
 }
 
 // A list literal.
@@ -2150,24 +2110,24 @@ static void list(Compiler* compiler, bool canAssign)
 {
   // Instantiate a new list.
   loadCoreVariable(compiler, "List");
-  callMethod(compiler, 0, "new()", 5);
-  
+  callMethod(compiler, 0, "new()");
+
   // Compile the list elements. Each one compiles to a ".add()" call.
   do
   {
     ignoreNewlines(compiler);
 
     // Stop if we hit the end of the list.
-    if (peek(compiler) == TOKEN_RIGHT_BRACKET) break;
+    if (peek(compiler) == TokenType::RightBracket) break;
 
     // The element.
     expression(compiler);
-    callMethod(compiler, 1, "addCore_(_)", 11);
-  } while (match(compiler, TOKEN_COMMA));
+    callMethod(compiler, 1, "addCore_(_)");
+  } while (match(compiler, TokenType::Comma));
 
   // Allow newlines before the closing ']'.
   ignoreNewlines(compiler);
-  consume(compiler, TOKEN_RIGHT_BRACKET, "Expect ']' after list elements.");
+  consume(compiler, TokenType::RightBracket, "Expect ']' after list elements.");
 }
 
 // A map literal.
@@ -2175,7 +2135,7 @@ static void map(Compiler* compiler, bool canAssign)
 {
   // Instantiate a new map.
   loadCoreVariable(compiler, "Map");
-  callMethod(compiler, 0, "new()", 5);
+  callMethod(compiler, 0, "new()");
 
   // Compile the map elements. Each one is compiled to just invoke the
   // subscript setter on the map.
@@ -2184,41 +2144,41 @@ static void map(Compiler* compiler, bool canAssign)
     ignoreNewlines(compiler);
 
     // Stop if we hit the end of the map.
-    if (peek(compiler) == TOKEN_RIGHT_BRACE) break;
+    if (peek(compiler) == TokenType::RightBrace) break;
 
     // The key.
-    parsePrecedence(compiler, PREC_UNARY);
-    consume(compiler, TOKEN_COLON, "Expect ':' after map key.");
+    parsePrecedence(compiler, Precedence::Unary);
+    consume(compiler, TokenType::Colon, "Expect ':' after map key.");
     ignoreNewlines(compiler);
 
     // The value.
     expression(compiler);
-    callMethod(compiler, 2, "addCore_(_,_)", 13);
-  } while (match(compiler, TOKEN_COMMA));
+    callMethod(compiler, 2, "addCore_(_,_)");
+  } while (match(compiler, TokenType::Comma));
 
   // Allow newlines before the closing '}'.
   ignoreNewlines(compiler);
-  consume(compiler, TOKEN_RIGHT_BRACE, "Expect '}' after map entries.");
+  consume(compiler, TokenType::RightBrace, "Expect '}' after map entries.");
 }
 
 // Unary operators like `-foo`.
 static void unaryOp(Compiler* compiler, bool canAssign)
 {
-  GrammarRule* rule = getRule(compiler->parser->previous.type);
+  const GrammarRule& rule = getRule(compiler->parser->previous.type);
 
   ignoreNewlines(compiler);
 
   // Compile the argument.
-  parsePrecedence(compiler, (Precedence)(PREC_UNARY + 1));
+  parsePrecedence(compiler, tighter(Precedence::Unary));
 
   // Call the operator method on the left-hand side.
-  callMethod(compiler, 0, rule->name, 1);
+  callMethod(compiler, 0, rule.name);
 }
 
 static void boolean(Compiler* compiler, bool canAssign)
 {
   emitOp(compiler,
-      compiler->parser->previous.type == TOKEN_FALSE ? CODE_FALSE : CODE_TRUE);
+      compiler->parser->previous.type == TokenType::False ? CODE_FALSE : CODE_TRUE);
 }
 
 // Walks the compiler chain to find the compiler for the nearest class
@@ -2265,19 +2225,18 @@ static void field(Compiler* compiler, bool canAssign)
   else
   {
     // Look up the field, or implicitly define it.
-    field = wrenSymbolTableEnsure(compiler->parser->vm, &enclosingClass->fields,
-        compiler->parser->previous.start,
-        compiler->parser->previous.length);
+    field = wrenSymbolTableEnsure(enclosingClass->fields,
+                                  compiler->parser->previous.text);
 
     if (field >= MAX_FIELDS)
     {
-      error(compiler, "A class can only have %d fields.", MAX_FIELDS);
+      error(compiler, "A class can only have {} fields.", MAX_FIELDS);
     }
   }
 
   // If there's an "=" after a field name, it's an assignment.
   bool isLoad = true;
-  if (canAssign && match(compiler, TOKEN_EQ))
+  if (canAssign && match(compiler, TokenType::Eq))
   {
     // Compile the right-hand side.
     expression(compiler);
@@ -2304,7 +2263,7 @@ static void field(Compiler* compiler, bool canAssign)
 static void bareName(Compiler* compiler, bool canAssign, Variable variable)
 {
   // If there's an "=" after a bare name, it's a variable assignment.
-  if (canAssign && match(compiler, TOKEN_EQ))
+  if (canAssign && match(compiler, TokenType::Eq))
   {
     // Compile the right-hand side.
     expression(compiler);
@@ -2312,13 +2271,13 @@ static void bareName(Compiler* compiler, bool canAssign, Variable variable)
     // Emit the store instruction.
     switch (variable.scope)
     {
-      case SCOPE_LOCAL:
+      case Scope::Local:
         emitByteArg(compiler, CODE_STORE_LOCAL, variable.index);
         break;
-      case SCOPE_UPVALUE:
+      case Scope::Upvalue:
         emitByteArg(compiler, CODE_STORE_UPVALUE, variable.index);
         break;
-      case SCOPE_MODULE:
+      case Scope::Module:
         emitShortArg(compiler, CODE_STORE_MODULE_VAR, variable.index);
         break;
       default:
@@ -2343,11 +2302,11 @@ static void staticField(Compiler* compiler, bool canAssign)
   }
 
   // Look up the name in the scope chain.
-  Token* token = &compiler->parser->previous;
+  const Token& token = compiler->parser->previous;
 
   // If this is the first time we've seen this static field, implicitly
   // define it as a variable in the scope surrounding the class definition.
-  if (resolveLocal(classCompiler, token->start, token->length) == -1)
+  if (resolveLocal(classCompiler, token.text) == -1)
   {
     int symbol = declareVariable(classCompiler, nullptr);
 
@@ -2359,7 +2318,7 @@ static void staticField(Compiler* compiler, bool canAssign)
   // It definitely exists now, so resolve it properly. This is different from
   // the above resolveLocal() call because we may have already closed over it
   // as an upvalue.
-  Variable variable = resolveName(compiler, token->start, token->length);
+  Variable variable = resolveName(compiler, token.text);
   bareName(compiler, canAssign, variable);
 }
 
@@ -2367,9 +2326,9 @@ static void staticField(Compiler* compiler, bool canAssign)
 static void name(Compiler* compiler, bool canAssign)
 {
   // Look for the name in the scope chain up to the nearest enclosing method.
-  Token* token = &compiler->parser->previous;
+  const Token& token = compiler->parser->previous;
 
-  Variable variable = resolveNonmodule(compiler, token->start, token->length);
+  Variable variable = resolveNonmodule(compiler, token.text);
   if (variable.index != -1)
   {
     bareName(compiler, canAssign, variable);
@@ -2386,7 +2345,7 @@ static void name(Compiler* compiler, bool canAssign)
 
   // If we're inside a method and the name is lowercase, treat it as a method
   // on this.
-  if (wrenIsLocalName(token->start) && getEnclosingClass(compiler) != nullptr)
+  if (wrenIsLocalName(token.text) && getEnclosingClass(compiler) != nullptr)
   {
     loadThis(compiler);
     namedCall(compiler, canAssign, CODE_CALL_0);
@@ -2394,24 +2353,23 @@ static void name(Compiler* compiler, bool canAssign)
   }
 
   // Otherwise, look for a module-level variable with the name.
-  variable.scope = SCOPE_MODULE;
-  variable.index = wrenSymbolTableFind(&compiler->parser->module->variableNames,
-                                       token->start, token->length);
+  variable.scope = Scope::Module;
+  variable.index = wrenSymbolTableFind(compiler->parser->module->variableNames,
+                                       token.text);
   if (variable.index == -1)
   {
     // Implicitly define a module-level variable in
     // the hopes that we get a real definition later.
-    variable.index = wrenDeclareVariable(compiler->parser->vm,
+    variable.index = wrenDeclareVariable(compiler->vm(),
                                          compiler->parser->module,
-                                         token->start, token->length,
-                                         token->line);
+                                         token.text, token.line);
 
     if (variable.index == -2)
     {
       error(compiler, "Too many module variables defined.");
     }
   }
-  
+
   bareName(compiler, canAssign, variable);
 }
 
@@ -2440,29 +2398,29 @@ static void stringInterpolation(Compiler* compiler, bool canAssign)
 {
   // Instantiate a new list.
   loadCoreVariable(compiler, "List");
-  callMethod(compiler, 0, "new()", 5);
-  
+  callMethod(compiler, 0, "new()");
+
   do
   {
     // The opening string part.
     literal(compiler, false);
-    callMethod(compiler, 1, "addCore_(_)", 11);
-    
+    callMethod(compiler, 1, "addCore_(_)");
+
     // The interpolated expression.
     ignoreNewlines(compiler);
     expression(compiler);
-    callMethod(compiler, 1, "addCore_(_)", 11);
-    
+    callMethod(compiler, 1, "addCore_(_)");
+
     ignoreNewlines(compiler);
-  } while (match(compiler, TOKEN_INTERPOLATION));
-  
+  } while (match(compiler, TokenType::Interpolation));
+
   // The trailing string part.
-  consume(compiler, TOKEN_STRING, "Expect end of string interpolation.");
+  consume(compiler, TokenType::String, "Expect end of string interpolation.");
   literal(compiler, false);
-  callMethod(compiler, 1, "addCore_(_)", 11);
-  
+  callMethod(compiler, 1, "addCore_(_)");
+
   // The list of interpolated parts.
-  callMethod(compiler, 0, "join()", 6);
+  callMethod(compiler, 0, "join()");
 }
 
 static void super_(Compiler* compiler, bool canAssign)
@@ -2480,10 +2438,10 @@ static void super_(Compiler* compiler, bool canAssign)
   // different name from the enclosing one. Figure that out.
 
   // See if it's a named super call, or an unnamed one.
-  if (match(compiler, TOKEN_DOT))
+  if (match(compiler, TokenType::Dot))
   {
     // Compile the superclass call.
-    consume(compiler, TOKEN_NAME, "Expect method name after 'super.'.");
+    consume(compiler, TokenType::Name, "Expect method name after 'super.'.");
     namedCall(compiler, canAssign, CODE_SUPER_0);
   }
   else if (enclosingClass != nullptr)
@@ -2509,30 +2467,30 @@ static void this_(Compiler* compiler, bool canAssign)
 // Subscript or "array indexing" operator like `foo[bar]`.
 static void subscript(Compiler* compiler, bool canAssign)
 {
-  Signature signature = { "", 0, SIG_SUBSCRIPT, 0 };
+  Signature signature = {"", SignatureType::Subscript};
 
   // Parse the argument list.
   finishArgumentList(compiler, &signature);
-  consume(compiler, TOKEN_RIGHT_BRACKET, "Expect ']' after arguments.");
+  consume(compiler, TokenType::RightBracket, "Expect ']' after arguments.");
 
   allowLineBeforeDot(compiler);
 
-  if (canAssign && match(compiler, TOKEN_EQ))
+  if (canAssign && match(compiler, TokenType::Eq))
   {
-    signature.type = SIG_SUBSCRIPT_SETTER;
+    signature.type = SignatureType::SubscriptSetter;
 
     // Compile the assigned value.
     validateNumParameters(compiler, ++signature.arity);
     expression(compiler);
   }
 
-  callSignature(compiler, CODE_CALL_0, &signature);
+  callSignature(compiler, CODE_CALL_0, signature);
 }
 
 static void call(Compiler* compiler, bool canAssign)
 {
   ignoreNewlines(compiler);
-  consume(compiler, TOKEN_NAME, "Expect method name after '.'.");
+  consume(compiler, TokenType::Name, "Expect method name after '.'.");
   namedCall(compiler, canAssign, CODE_CALL_0);
 }
 
@@ -2542,7 +2500,7 @@ static void and_(Compiler* compiler, bool canAssign)
 
   // Skip the right argument if the left is false.
   int jump = emitJump(compiler, CODE_AND);
-  parsePrecedence(compiler, PREC_LOGICAL_AND);
+  parsePrecedence(compiler, Precedence::LogicalAnd);
   patchJump(compiler, jump);
 }
 
@@ -2552,7 +2510,7 @@ static void or_(Compiler* compiler, bool canAssign)
 
   // Skip the right argument if the left is true.
   int jump = emitJump(compiler, CODE_OR);
-  parsePrecedence(compiler, PREC_LOGICAL_OR);
+  parsePrecedence(compiler, Precedence::LogicalOr);
   patchJump(compiler, jump);
 }
 
@@ -2565,9 +2523,9 @@ static void conditional(Compiler* compiler, bool canAssign)
   int ifJump = emitJump(compiler, CODE_JUMP_IF);
 
   // Compile the then branch.
-  parsePrecedence(compiler, PREC_CONDITIONAL);
+  parsePrecedence(compiler, Precedence::Conditional);
 
-  consume(compiler, TOKEN_COLON,
+  consume(compiler, TokenType::Colon,
           "Expect ':' after then branch of conditional operator.");
   ignoreNewlines(compiler);
 
@@ -2577,63 +2535,63 @@ static void conditional(Compiler* compiler, bool canAssign)
   // Compile the else branch.
   patchJump(compiler, ifJump);
 
-  parsePrecedence(compiler, PREC_ASSIGNMENT);
+  parsePrecedence(compiler, Precedence::Assignment);
 
   // Patch the jump over the else.
   patchJump(compiler, elseJump);
 }
 
-void infixOp(Compiler* compiler, bool canAssign)
+static void infixOp(Compiler* compiler, bool canAssign)
 {
-  GrammarRule* rule = getRule(compiler->parser->previous.type);
+  const GrammarRule& rule = getRule(compiler->parser->previous.type);
 
   // An infix operator cannot end an expression.
   ignoreNewlines(compiler);
 
   // Compile the right-hand side.
-  parsePrecedence(compiler, (Precedence)(rule->precedence + 1));
+  parsePrecedence(compiler, tighter(rule.precedence));
 
   // Call the operator method on the left-hand side.
-  Signature signature = { rule->name, (int)strlen(rule->name), SIG_METHOD, 1 };
-  callSignature(compiler, CODE_CALL_0, &signature);
+  Signature signature = {rule.name, SignatureType::Method, 1};
+  callSignature(compiler, CODE_CALL_0, signature);
 }
 
 // Compiles a method signature for an infix operator.
-void infixSignature(Compiler* compiler, Signature* signature)
+static void infixSignature(Compiler* compiler, Signature* signature)
 {
   // Add the RHS parameter.
-  signature->type = SIG_METHOD;
+  signature->type = SignatureType::Method;
   signature->arity = 1;
 
   // Parse the parameter name.
-  consume(compiler, TOKEN_LEFT_PAREN, "Expect '(' after operator name.");
+  consume(compiler, TokenType::LeftParen, "Expect '(' after operator name.");
   declareNamedVariable(compiler);
-  consume(compiler, TOKEN_RIGHT_PAREN, "Expect ')' after parameter name.");
+  consume(compiler, TokenType::RightParen, "Expect ')' after parameter name.");
 }
 
 // Compiles a method signature for an unary operator (i.e. "!").
-void unarySignature(Compiler* compiler, Signature* signature)
+static void unarySignature(Compiler* compiler, Signature* signature)
 {
   // Do nothing. The name is already complete.
-  signature->type = SIG_GETTER;
+  signature->type = SignatureType::Getter;
 }
 
 // Compiles a method signature for an operator that can either be unary or
 // infix (i.e. "-").
-void mixedSignature(Compiler* compiler, Signature* signature)
+static void mixedSignature(Compiler* compiler, Signature* signature)
 {
-  signature->type = SIG_GETTER;
+  signature->type = SignatureType::Getter;
 
   // If there is a parameter, it's an infix operator, otherwise it's unary.
-  if (match(compiler, TOKEN_LEFT_PAREN))
+  if (match(compiler, TokenType::LeftParen))
   {
     // Add the RHS parameter.
-    signature->type = SIG_METHOD;
+    signature->type = SignatureType::Method;
     signature->arity = 1;
 
     // Parse the parameter name.
     declareNamedVariable(compiler);
-    consume(compiler, TOKEN_RIGHT_PAREN, "Expect ')' after parameter name.");
+    consume(compiler, TokenType::RightParen, "Expect ')' after parameter name.");
   }
 }
 
@@ -2643,22 +2601,22 @@ void mixedSignature(Compiler* compiler, Signature* signature)
 static bool maybeSetter(Compiler* compiler, Signature* signature)
 {
   // See if it's a setter.
-  if (!match(compiler, TOKEN_EQ)) return false;
+  if (!match(compiler, TokenType::Eq)) return false;
 
   // It's a setter.
-  if (signature->type == SIG_SUBSCRIPT)
+  if (signature->type == SignatureType::Subscript)
   {
-    signature->type = SIG_SUBSCRIPT_SETTER;
+    signature->type = SignatureType::SubscriptSetter;
   }
   else
   {
-    signature->type = SIG_SETTER;
+    signature->type = SignatureType::Setter;
   }
 
   // Parse the value parameter.
-  consume(compiler, TOKEN_LEFT_PAREN, "Expect '(' after '='.");
+  consume(compiler, TokenType::LeftParen, "Expect '(' after '='.");
   declareNamedVariable(compiler);
-  consume(compiler, TOKEN_RIGHT_PAREN, "Expect ')' after parameter name.");
+  consume(compiler, TokenType::RightParen, "Expect ')' after parameter name.");
 
   signature->arity++;
 
@@ -2666,17 +2624,17 @@ static bool maybeSetter(Compiler* compiler, Signature* signature)
 }
 
 // Compiles a method signature for a subscript operator.
-void subscriptSignature(Compiler* compiler, Signature* signature)
+static void subscriptSignature(Compiler* compiler, Signature* signature)
 {
-  signature->type = SIG_SUBSCRIPT;
+  signature->type = SignatureType::Subscript;
 
   // The signature currently has "[" as its name since that was the token that
   // matched it. Clear that out.
-  signature->length = 0;
+  signature->name = {};
 
   // Parse the parameters inside the subscript.
   finishParameterList(compiler, signature);
-  consume(compiler, TOKEN_RIGHT_BRACKET, "Expect ']' after parameters.");
+  consume(compiler, TokenType::RightBracket, "Expect ']' after parameters.");
 
   maybeSetter(compiler, signature);
 }
@@ -2686,25 +2644,25 @@ void subscriptSignature(Compiler* compiler, Signature* signature)
 static void parameterList(Compiler* compiler, Signature* signature)
 {
   // The parameter list is optional.
-  if (!match(compiler, TOKEN_LEFT_PAREN)) return;
-  
-  signature->type = SIG_METHOD;
-  
+  if (!match(compiler, TokenType::LeftParen)) return;
+
+  signature->type = SignatureType::Method;
+
   // Allow new line before an empty argument list
   ignoreNewlines(compiler);
 
   // Allow an empty parameter list.
-  if (match(compiler, TOKEN_RIGHT_PAREN)) return;
+  if (match(compiler, TokenType::RightParen)) return;
 
   finishParameterList(compiler, signature);
-  consume(compiler, TOKEN_RIGHT_PAREN, "Expect ')' after parameters.");
+  consume(compiler, TokenType::RightParen, "Expect ')' after parameters.");
 }
 
 // Compiles a method signature for a named method or setter.
-void namedSignature(Compiler* compiler, Signature* signature)
+static void namedSignature(Compiler* compiler, Signature* signature)
 {
-  signature->type = SIG_GETTER;
-  
+  signature->type = SignatureType::Getter;
+
   // If it's a setter, it can't also have a parameter list.
   if (maybeSetter(compiler, signature)) return;
 
@@ -2713,121 +2671,114 @@ void namedSignature(Compiler* compiler, Signature* signature)
 }
 
 // Compiles a method signature for a constructor.
-void constructorSignature(Compiler* compiler, Signature* signature)
+static void constructorSignature(Compiler* compiler, Signature* signature)
 {
-  consume(compiler, TOKEN_NAME, "Expect constructor name after 'construct'.");
-  
+  consume(compiler, TokenType::Name, "Expect constructor name after 'construct'.");
+
   // Capture the name.
-  *signature = signatureFromToken(compiler, SIG_INITIALIZER);
-  
-  if (match(compiler, TOKEN_EQ))
+  *signature = signatureFromToken(compiler, SignatureType::Initializer);
+
+  if (match(compiler, TokenType::Eq))
   {
     error(compiler, "A constructor cannot be a setter.");
   }
 
-  if (!match(compiler, TOKEN_LEFT_PAREN))
+  if (!match(compiler, TokenType::LeftParen))
   {
     error(compiler, "A constructor cannot be a getter.");
     return;
   }
-  
+
   // Allow an empty parameter list.
-  if (match(compiler, TOKEN_RIGHT_PAREN)) return;
-  
+  if (match(compiler, TokenType::RightParen)) return;
+
   finishParameterList(compiler, signature);
-  consume(compiler, TOKEN_RIGHT_PAREN, "Expect ')' after parameters.");
+  consume(compiler, TokenType::RightParen, "Expect ')' after parameters.");
 }
 
 // This table defines all of the parsing rules for the prefix and infix
 // expressions in the grammar. Expressions are parsed using a Pratt parser.
 //
 // See: http://journal.stuffwithstuff.com/2011/03/19/pratt-parsers-expression-parsing-made-easy/
-#define UNUSED                     { nullptr, nullptr, nullptr, PREC_NONE, nullptr }
-#define PREFIX(fn)                 { fn, nullptr, nullptr, PREC_NONE, nullptr }
-#define INFIX(prec, fn)            { nullptr, fn, nullptr, prec, nullptr }
-#define INFIX_OPERATOR(prec, name) { nullptr, infixOp, infixSignature, prec, name }
-#define PREFIX_OPERATOR(name)      { unaryOp, nullptr, unarySignature, PREC_NONE, name }
-#define OPERATOR(name)             { unaryOp, infixOp, mixedSignature, PREC_TERM, name }
-
-GrammarRule rules[] =
+static constexpr GrammarRule infixOperator(Precedence precedence,
+                                           std::string_view name)
 {
-  /* TOKEN_LEFT_PAREN    */ PREFIX(grouping),
-  /* TOKEN_RIGHT_PAREN   */ UNUSED,
-  /* TOKEN_LEFT_BRACKET  */ { list, subscript, subscriptSignature, PREC_CALL, nullptr },
-  /* TOKEN_RIGHT_BRACKET */ UNUSED,
-  /* TOKEN_LEFT_BRACE    */ PREFIX(map),
-  /* TOKEN_RIGHT_BRACE   */ UNUSED,
-  /* TOKEN_COLON         */ UNUSED,
-  /* TOKEN_DOT           */ INFIX(PREC_CALL, call),
-  /* TOKEN_DOTDOT        */ INFIX_OPERATOR(PREC_RANGE, ".."),
-  /* TOKEN_DOTDOTDOT     */ INFIX_OPERATOR(PREC_RANGE, "..."),
-  /* TOKEN_COMMA         */ UNUSED,
-  /* TOKEN_STAR          */ INFIX_OPERATOR(PREC_FACTOR, "*"),
-  /* TOKEN_SLASH         */ INFIX_OPERATOR(PREC_FACTOR, "/"),
-  /* TOKEN_PERCENT       */ INFIX_OPERATOR(PREC_FACTOR, "%"),
-  /* TOKEN_HASH          */ UNUSED,
-  /* TOKEN_PLUS          */ INFIX_OPERATOR(PREC_TERM, "+"),
-  /* TOKEN_MINUS         */ OPERATOR("-"),
-  /* TOKEN_LTLT          */ INFIX_OPERATOR(PREC_BITWISE_SHIFT, "<<"),
-  /* TOKEN_GTGT          */ INFIX_OPERATOR(PREC_BITWISE_SHIFT, ">>"),
-  /* TOKEN_PIPE          */ INFIX_OPERATOR(PREC_BITWISE_OR, "|"),
-  /* TOKEN_PIPEPIPE      */ INFIX(PREC_LOGICAL_OR, or_),
-  /* TOKEN_CARET         */ INFIX_OPERATOR(PREC_BITWISE_XOR, "^"),
-  /* TOKEN_AMP           */ INFIX_OPERATOR(PREC_BITWISE_AND, "&"),
-  /* TOKEN_AMPAMP        */ INFIX(PREC_LOGICAL_AND, and_),
-  /* TOKEN_BANG          */ PREFIX_OPERATOR("!"),
-  /* TOKEN_TILDE         */ PREFIX_OPERATOR("~"),
-  /* TOKEN_QUESTION      */ INFIX(PREC_ASSIGNMENT, conditional),
-  /* TOKEN_EQ            */ UNUSED,
-  /* TOKEN_LT            */ INFIX_OPERATOR(PREC_COMPARISON, "<"),
-  /* TOKEN_GT            */ INFIX_OPERATOR(PREC_COMPARISON, ">"),
-  /* TOKEN_LTEQ          */ INFIX_OPERATOR(PREC_COMPARISON, "<="),
-  /* TOKEN_GTEQ          */ INFIX_OPERATOR(PREC_COMPARISON, ">="),
-  /* TOKEN_EQEQ          */ INFIX_OPERATOR(PREC_EQUALITY, "=="),
-  /* TOKEN_BANGEQ        */ INFIX_OPERATOR(PREC_EQUALITY, "!="),
-  /* TOKEN_BREAK         */ UNUSED,
-  /* TOKEN_CONTINUE      */ UNUSED,
-  /* TOKEN_CLASS         */ UNUSED,
-  /* TOKEN_CONSTRUCT     */ { nullptr, nullptr, constructorSignature, PREC_NONE, nullptr },
-  /* TOKEN_ELSE          */ UNUSED,
-  /* TOKEN_FALSE         */ PREFIX(boolean),
-  /* TOKEN_FOR           */ UNUSED,
-  /* TOKEN_FOREIGN       */ UNUSED,
-  /* TOKEN_IF            */ UNUSED,
-  /* TOKEN_IMPORT        */ UNUSED,
-  /* TOKEN_AS            */ UNUSED,
-  /* TOKEN_IN            */ UNUSED,
-  /* TOKEN_IS            */ INFIX_OPERATOR(PREC_IS, "is"),
-  /* TOKEN_NULL          */ PREFIX(null),
-  /* TOKEN_RETURN        */ UNUSED,
-  /* TOKEN_STATIC        */ UNUSED,
-  /* TOKEN_SUPER         */ PREFIX(super_),
-  /* TOKEN_THIS          */ PREFIX(this_),
-  /* TOKEN_TRUE          */ PREFIX(boolean),
-  /* TOKEN_VAR           */ UNUSED,
-  /* TOKEN_WHILE         */ UNUSED,
-  /* TOKEN_FIELD         */ PREFIX(field),
-  /* TOKEN_STATIC_FIELD  */ PREFIX(staticField),
-  /* TOKEN_NAME          */ { name, nullptr, namedSignature, PREC_NONE, nullptr },
-  /* TOKEN_NUMBER        */ PREFIX(literal),
-  /* TOKEN_STRING        */ PREFIX(literal),
-  /* TOKEN_INTERPOLATION */ PREFIX(stringInterpolation),
-  /* TOKEN_LINE          */ UNUSED,
-  /* TOKEN_ERROR         */ UNUSED,
-  /* TOKEN_EOF           */ UNUSED
-};
+  return {nullptr, infixOp, infixSignature, precedence, name};
+}
+
+static constexpr GrammarRule prefixOperator(std::string_view name)
+{
+  return {unaryOp, nullptr, unarySignature, Precedence::None, name};
+}
+
+// The rules by [TokenType]. A token that isn't here begins no expression and
+// continues none.
+static constexpr auto rules = []
+{
+  using enum Precedence;
+  using T = TokenType;
+
+  std::array<GrammarRule, std::to_underlying(T::Eof) + 1> rules = {};
+  auto set = [&rules](TokenType type, GrammarRule rule)
+  {
+    rules[std::to_underlying(type)] = rule;
+  };
+
+  set(T::LeftParen,     {.prefix = grouping});
+  set(T::LeftBracket,   {.prefix = list, .infix = subscript, .method = subscriptSignature, .precedence = Call});
+  set(T::LeftBrace,     {.prefix = map});
+  set(T::Dot,           {.infix = call, .precedence = Call});
+  set(T::DotDot,        infixOperator(Range, ".."));
+  set(T::DotDotDot,     infixOperator(Range, "..."));
+  set(T::Star,          infixOperator(Factor, "*"));
+  set(T::Slash,         infixOperator(Factor, "/"));
+  set(T::Percent,       infixOperator(Factor, "%"));
+  set(T::Plus,          infixOperator(Term, "+"));
+  set(T::Minus,         {unaryOp, infixOp, mixedSignature, Term, "-"});
+  set(T::LtLt,          infixOperator(BitwiseShift, "<<"));
+  set(T::GtGt,          infixOperator(BitwiseShift, ">>"));
+  set(T::Pipe,          infixOperator(BitwiseOr, "|"));
+  set(T::PipePipe,      {.infix = or_, .precedence = LogicalOr});
+  set(T::Caret,         infixOperator(BitwiseXor, "^"));
+  set(T::Amp,           infixOperator(BitwiseAnd, "&"));
+  set(T::AmpAmp,        {.infix = and_, .precedence = LogicalAnd});
+  set(T::Bang,          prefixOperator("!"));
+  set(T::Tilde,         prefixOperator("~"));
+  set(T::Question,      {.infix = conditional, .precedence = Assignment});
+  set(T::Lt,            infixOperator(Comparison, "<"));
+  set(T::Gt,            infixOperator(Comparison, ">"));
+  set(T::LtEq,          infixOperator(Comparison, "<="));
+  set(T::GtEq,          infixOperator(Comparison, ">="));
+  set(T::EqEq,          infixOperator(Equality, "=="));
+  set(T::BangEq,        infixOperator(Equality, "!="));
+  set(T::Construct,     {.method = constructorSignature});
+  set(T::False,         {.prefix = boolean});
+  set(T::Is,            infixOperator(Is, "is"));
+  set(T::Null,          {.prefix = null});
+  set(T::Super,         {.prefix = super_});
+  set(T::This,          {.prefix = this_});
+  set(T::True,          {.prefix = boolean});
+  set(T::Field,         {.prefix = field});
+  set(T::StaticField,   {.prefix = staticField});
+  set(T::Name,          {.prefix = name, .method = namedSignature});
+  set(T::Number,        {.prefix = literal});
+  set(T::String,        {.prefix = literal});
+  set(T::Interpolation, {.prefix = stringInterpolation});
+
+  return rules;
+}();
 
 // Gets the [GrammarRule] associated with tokens of [type].
-static GrammarRule* getRule(TokenType type)
+static const GrammarRule& getRule(TokenType type)
 {
-  return &rules[type];
+  return rules[std::to_underlying(type)];
 }
 
 // The main entrypoint for the top-down operator precedence parser.
-void parsePrecedence(Compiler* compiler, Precedence precedence)
+static void parsePrecedence(Compiler* compiler, Precedence precedence)
 {
   nextToken(compiler->parser);
-  GrammarFn prefix = rules[compiler->parser->previous.type].prefix;
+  GrammarFn prefix = getRule(compiler->parser->previous.type).prefix;
 
   if (prefix == nullptr)
   {
@@ -2842,30 +2793,30 @@ void parsePrecedence(Compiler* compiler, Precedence precedence)
   // expressions that are valid lvalues -- names, subscripts, fields, etc. --
   // we pass in whether or not it appears in a context loose enough to allow
   // "=". If so, it will parse the "=" itself and handle it appropriately.
-  bool canAssign = precedence <= PREC_CONDITIONAL;
+  bool canAssign = precedence <= Precedence::Conditional;
   prefix(compiler, canAssign);
 
-  while (precedence <= rules[compiler->parser->current.type].precedence)
+  while (precedence <= getRule(compiler->parser->current.type).precedence)
   {
     nextToken(compiler->parser);
-    GrammarFn infix = rules[compiler->parser->previous.type].infix;
+    GrammarFn infix = getRule(compiler->parser->previous.type).infix;
     infix(compiler, canAssign);
   }
 }
 
 // Parses an expression. Unlike statements, expressions leave a resulting value
 // on the stack.
-void expression(Compiler* compiler)
+static void expression(Compiler* compiler)
 {
-  parsePrecedence(compiler, PREC_LOWEST);
+  parsePrecedence(compiler, Precedence::Lowest);
 }
 
-// Returns the number of bytes for the arguments to the instruction 
+// Returns the number of bytes for the arguments to the instruction
 // at [ip] in [fn]'s bytecode.
 static int getByteCountForArguments(const uint8_t* bytecode,
                             const Value* constants, int ip)
 {
-  Code instruction = (Code)bytecode[ip];
+  Code instruction = static_cast<Code>(bytecode[ip]);
   switch (instruction)
   {
     case CODE_NULL:
@@ -2955,7 +2906,7 @@ static int getByteCountForArguments(const uint8_t* bytecode,
     case CODE_CLOSURE:
     {
       int constant = (bytecode[ip + 1] << 8) | bytecode[ip + 2];
-      ObjFn* loadedFn = AS_FN(constants[constant]);
+      ObjFn* loadedFn = constants[constant].as<ObjFn>();
 
       // There are two bytes for the constant, then two for each upvalue.
       return 2 + (loadedFn->numUpvalues * 2);
@@ -2996,21 +2947,26 @@ static void loopBody(Compiler* compiler)
 // we know where the end of the loop is.
 static void endLoop(Compiler* compiler)
 {
-  // We don't check for overflow here since the forward jump over the loop body
-  // will report an error for the same problem.
   int loopOffset = compiler->fn->code.count - compiler->loop->start + 2;
   emitShortArg(compiler, CODE_LOOP, loopOffset);
 
   patchJump(compiler, compiler->loop->exitJump);
+
+  // The forward jump over the loop body has reported an error for the same
+  // problem, unless it is the condition that makes the difference.
+  if (loopOffset >= MAX_JUMP && !compiler->parser->hasError)
+  {
+    error(compiler, "Too much code to jump over.");
+  }
 
   // Find any break placeholder instructions (which will be CODE_END in the
   // bytecode) and replace them with real jumps.
   int i = compiler->loop->body;
   while (i < compiler->fn->code.count)
   {
-    if (compiler->fn->code.data[i] == CODE_END)
+    if (compiler->fn->code[i] == CODE_END)
     {
-      compiler->fn->code.data[i] = CODE_JUMP;
+      compiler->fn->code[i] = CODE_JUMP;
       patchJump(compiler, i + 1);
       i += 3;
     }
@@ -3058,14 +3014,13 @@ static void forStatement(Compiler* compiler)
   // Create a scope for the hidden local variables used for the iterator.
   pushScope(compiler);
 
-  consume(compiler, TOKEN_LEFT_PAREN, "Expect '(' after 'for'.");
-  consume(compiler, TOKEN_NAME, "Expect for loop variable name.");
+  consume(compiler, TokenType::LeftParen, "Expect '(' after 'for'.");
+  consume(compiler, TokenType::Name, "Expect for loop variable name.");
 
   // Remember the name of the loop variable.
-  const char* name = compiler->parser->previous.start;
-  int length = compiler->parser->previous.length;
+  std::string_view name = compiler->parser->previous.text;
 
-  consume(compiler, TOKEN_IN, "Expect 'in' after loop variable.");
+  consume(compiler, TokenType::In, "Expect 'in' after loop variable.");
   ignoreNewlines(compiler);
 
   // Evaluate the sequence expression and store it in a hidden local variable.
@@ -3073,22 +3028,21 @@ static void forStatement(Compiler* compiler)
   // variable.
   expression(compiler);
 
-  // Verify that there is space to hidden local variables.
-  // Note that we expect only two addLocal calls next to each other in the
-  // following code.
-  if (compiler->numLocals + 2 > MAX_LOCALS)
+  // Verify that there is space for the hidden local variables and the loop
+  // variable: these are the three addLocal() calls in the following code.
+  if (compiler->numLocals + 3 > MAX_LOCALS)
   {
-    error(compiler, "Cannot declare more than %d variables in one scope. (Not enough space for for-loops internal variables)",
-          MAX_LOCALS);
+    error(compiler, "Cannot declare more than {} variables in one scope. "
+          "(Not enough space for for-loops internal variables)", MAX_LOCALS);
     return;
   }
-  int seqSlot = addLocal(compiler, "seq ", 4);
+  int seqSlot = addLocal(compiler, "seq ");
 
   // Create another hidden local for the iterator object.
   null(compiler, false);
-  int iterSlot = addLocal(compiler, "iter ", 5);
+  int iterSlot = addLocal(compiler, "iter ");
 
-  consume(compiler, TOKEN_RIGHT_PAREN, "Expect ')' after loop expression.");
+  consume(compiler, TokenType::RightParen, "Expect ')' after loop expression.");
 
   Loop loop;
   startLoop(compiler, &loop);
@@ -3098,19 +3052,19 @@ static void forStatement(Compiler* compiler)
   loadLocal(compiler, iterSlot);
 
   // Update and test the iterator.
-  callMethod(compiler, 1, "iterate(_)", 10);
+  callMethod(compiler, 1, "iterate(_)");
   emitByteArg(compiler, CODE_STORE_LOCAL, iterSlot);
   testExitLoop(compiler);
 
   // Get the current value in the sequence by calling ".iteratorValue".
   loadLocal(compiler, seqSlot);
   loadLocal(compiler, iterSlot);
-  callMethod(compiler, 1, "iteratorValue(_)", 16);
+  callMethod(compiler, 1, "iteratorValue(_)");
 
   // Bind the loop variable in its own scope. This ensures we get a fresh
   // variable each iteration so that closures for it don't all see the same one.
   pushScope(compiler);
-  addLocal(compiler, name, length);
+  addLocal(compiler, name);
 
   loopBody(compiler);
 
@@ -3126,25 +3080,25 @@ static void forStatement(Compiler* compiler)
 static void ifStatement(Compiler* compiler)
 {
   // Compile the condition.
-  consume(compiler, TOKEN_LEFT_PAREN, "Expect '(' after 'if'.");
+  consume(compiler, TokenType::LeftParen, "Expect '(' after 'if'.");
   expression(compiler);
-  consume(compiler, TOKEN_RIGHT_PAREN, "Expect ')' after if condition.");
-  
+  consume(compiler, TokenType::RightParen, "Expect ')' after if condition.");
+
   // Jump to the else branch if the condition is false.
   int ifJump = emitJump(compiler, CODE_JUMP_IF);
-  
+
   // Compile the then branch.
   statement(compiler);
-  
+
   // Compile the else branch if there is one.
-  if (match(compiler, TOKEN_ELSE))
+  if (match(compiler, TokenType::Else))
   {
     // Jump over the else branch when the if branch is taken.
     int elseJump = emitJump(compiler, CODE_JUMP);
     patchJump(compiler, ifJump);
-    
+
     statement(compiler);
-    
+
     // Patch the jump over the else.
     patchJump(compiler, elseJump);
   }
@@ -3160,9 +3114,9 @@ static void whileStatement(Compiler* compiler)
   startLoop(compiler, &loop);
 
   // Compile the condition.
-  consume(compiler, TOKEN_LEFT_PAREN, "Expect '(' after 'while'.");
+  consume(compiler, TokenType::LeftParen, "Expect '(' after 'while'.");
   expression(compiler);
-  consume(compiler, TOKEN_RIGHT_PAREN, "Expect ')' after while condition.");
+  consume(compiler, TokenType::RightParen, "Expect ')' after while condition.");
 
   testExitLoop(compiler);
   loopBody(compiler);
@@ -3175,9 +3129,9 @@ static void whileStatement(Compiler* compiler)
 // branches of an "if" statement.
 //
 // Unlike expressions, statements do not leave a value on the stack.
-void statement(Compiler* compiler)
+static void statement(Compiler* compiler)
 {
-  if (match(compiler, TOKEN_BREAK))
+  if (match(compiler, TokenType::Break))
   {
     if (compiler->loop == nullptr)
     {
@@ -3196,7 +3150,7 @@ void statement(Compiler* compiler)
     // bytecode.
     emitJump(compiler, CODE_END);
   }
-  else if (match(compiler, TOKEN_CONTINUE))
+  else if (match(compiler, TokenType::Continue))
   {
     if (compiler->loop == nullptr)
     {
@@ -3212,20 +3166,20 @@ void statement(Compiler* compiler)
     int loopOffset = compiler->fn->code.count - compiler->loop->start + 2;
     emitShortArg(compiler, CODE_LOOP, loopOffset);
   }
-  else if (match(compiler, TOKEN_FOR))
+  else if (match(compiler, TokenType::For))
   {
     forStatement(compiler);
   }
-  else if (match(compiler, TOKEN_IF))
+  else if (match(compiler, TokenType::If))
   {
     ifStatement(compiler);
   }
-  else if (match(compiler, TOKEN_RETURN))
+  else if (match(compiler, TokenType::Return))
   {
     // Compile the return value.
-    if (peek(compiler) == TOKEN_LINE)
+    if (peek(compiler) == TokenType::Line)
     {
-      // If there's no expression after return, initializers should 
+      // If there's no expression after return, initializers should
       // return 'this' and regular methods should return null
       Code result = compiler->isInitializer ? CODE_LOAD_LOCAL_0 : CODE_NULL;
       emitOp(compiler, result);
@@ -3242,11 +3196,11 @@ void statement(Compiler* compiler)
 
     emitOp(compiler, CODE_RETURN);
   }
-  else if (match(compiler, TOKEN_WHILE))
+  else if (match(compiler, TokenType::While))
   {
     whileStatement(compiler);
   }
-  else if (match(compiler, TOKEN_LEFT_BRACE))
+  else if (match(compiler, TokenType::LeftBrace))
   {
     // Block statement.
     pushScope(compiler);
@@ -3279,24 +3233,24 @@ void statement(Compiler* compiler)
 //     CODE_CALL      - Invoke the initializer on the new instance.
 //
 // This creates that method and calls the initializer with [initializerSymbol].
-static void createConstructor(Compiler* compiler, Signature* signature,
+static void createConstructor(Compiler* compiler, const Signature& signature,
                               int initializerSymbol)
 {
-  Compiler methodCompiler;
-  initCompiler(&methodCompiler, compiler->parser, compiler, true);
-  
+  Compiler methodCompiler(compiler->parser, compiler, true);
+
   // Allocate the instance.
   emitOp(&methodCompiler, compiler->enclosingClass->isForeign
        ? CODE_FOREIGN_CONSTRUCT : CODE_CONSTRUCT);
-  
+
   // Run its initializer.
-  emitShortArg(&methodCompiler, (Code)(CODE_CALL_0 + signature->arity),
+  int numArgs = std::min(signature.arity, MAX_PARAMETERS);
+  emitShortArg(&methodCompiler, static_cast<Code>(CODE_CALL_0 + numArgs),
                initializerSymbol);
-  
+
   // Return the instance.
   emitOp(&methodCompiler, CODE_RETURN);
-  
-  endCompiler(&methodCompiler, "", 0);
+
+  endCompiler(&methodCompiler, "");
 }
 
 // Loads the enclosing class onto the stack and then binds the function already
@@ -3320,37 +3274,33 @@ static void defineMethod(Compiler* compiler, Variable classVariable,
 //
 // Reports an error if a method with that signature is already declared.
 // Returns the symbol for the method.
-static int declareMethod(Compiler* compiler, Signature* signature,
-                         const char* name, int length)
+static int declareMethod(Compiler* compiler, const Signature& signature,
+                         std::string_view name)
 {
   int symbol = signatureSymbol(compiler, signature);
-  
+
   // See if the class has already declared method with this signature.
   ClassInfo* classInfo = compiler->enclosingClass;
-  IntBuffer* methods = classInfo->inStatic
-      ? &classInfo->staticMethods : &classInfo->methods;
-  for (int i = 0; i < methods->count; i++)
+  IntBuffer& methods = classInfo->inStatic
+      ? classInfo->staticMethods : classInfo->methods;
+  if (std::ranges::contains(methods, symbol))
   {
-    if (methods->data[i] == symbol)
-    {
-      const char* staticPrefix = classInfo->inStatic ? "static " : "";
-      error(compiler, "Class %s already defines a %smethod '%s'.",
-            &compiler->enclosingClass->name->value, staticPrefix, name);
-      break;
-    }
+    const char* staticPrefix = classInfo->inStatic ? "static " : "";
+    error(compiler, "Class {} already defines a {}method '{}'.",
+          classInfo->name->text(), staticPrefix, name);
   }
-  
-  methods->write(compiler->parser->vm, symbol);
+
+  methods.write(symbol);
   return symbol;
 }
 
-static Value consumeLiteral(Compiler* compiler, const char* message) 
+static Value consumeLiteral(Compiler* compiler, std::string_view message)
 {
-  if(match(compiler, TOKEN_FALSE))  return FALSE_VAL;
-  if(match(compiler, TOKEN_TRUE))   return TRUE_VAL;
-  if(match(compiler, TOKEN_NUMBER)) return compiler->parser->previous.value;
-  if(match(compiler, TOKEN_STRING)) return compiler->parser->previous.value;
-  if(match(compiler, TOKEN_NAME))   return compiler->parser->previous.value;
+  if(match(compiler, TokenType::False))  return FALSE_VAL;
+  if(match(compiler, TokenType::True))   return TRUE_VAL;
+  if(match(compiler, TokenType::Number)) return compiler->parser->previous.value;
+  if(match(compiler, TokenType::String)) return compiler->parser->previous.value;
+  if(match(compiler, TokenType::Name))   return compiler->parser->previous.value;
 
   error(compiler, message);
   nextToken(compiler->parser);
@@ -3359,56 +3309,55 @@ static Value consumeLiteral(Compiler* compiler, const char* message)
 
 static bool matchAttribute(Compiler* compiler) {
 
-  WrenVM* vm = compiler->parser->vm;
+  WrenVM* vm = compiler->vm();
 
-  if(match(compiler, TOKEN_HASH)) 
+  if(match(compiler, TokenType::Hash))
   {
     compiler->numAttributes++;
-    bool runtimeAccess = match(compiler, TOKEN_BANG);
-    if(match(compiler, TOKEN_NAME)) 
+    bool runtimeAccess = match(compiler, TokenType::Bang);
+    if(match(compiler, TokenType::Name))
     {
       Value group = compiler->parser->previous.value;
       // Reading on moves the parser past the name, and may collect garbage.
-      if(IS_OBJ(group)) wrenPushRoot(vm, AS_OBJ(group));
+      Root groupRoot(vm, group);
       TokenType ahead = peek(compiler);
-      if(ahead == TOKEN_EQ || ahead == TOKEN_LINE)
+      if(ahead == TokenType::Eq || ahead == TokenType::Line)
       {
         Value key = group;
         Value value = NULL_VAL;
-        if(match(compiler, TOKEN_EQ)) 
+        if(match(compiler, TokenType::Eq))
         {
           value = consumeLiteral(compiler, "Expect a Bool, Num, String or Identifier literal for an attribute value.");
         }
         if(runtimeAccess) addToAttributeGroup(compiler, NULL_VAL, key, value);
       }
-      else if(match(compiler, TOKEN_LEFT_PAREN))
+      else if(match(compiler, TokenType::LeftParen))
       {
         ignoreNewlines(compiler);
-        if(match(compiler, TOKEN_RIGHT_PAREN))
+        if(match(compiler, TokenType::RightParen))
         {
           error(compiler, "Expected attributes in group, group cannot be empty.");
-        } 
-        else 
+        }
+        else
         {
-          while(peek(compiler) != TOKEN_RIGHT_PAREN)
+          while(peek(compiler) != TokenType::RightParen)
           {
-            consume(compiler, TOKEN_NAME, "Expect name for attribute key.");
+            consume(compiler, TokenType::Name, "Expect name for attribute key.");
             Value key = compiler->parser->previous.value;
-            if(IS_OBJ(key)) wrenPushRoot(vm, AS_OBJ(key));
+            Root keyRoot(vm, key);
             Value value = NULL_VAL;
-            if(match(compiler, TOKEN_EQ))
+            if(match(compiler, TokenType::Eq))
             {
               value = consumeLiteral(compiler, "Expect a Bool, Num, String or Identifier literal for an attribute value.");
             }
             if(runtimeAccess) addToAttributeGroup(compiler, group, key, value);
-            if(IS_OBJ(key)) wrenPopRoot(vm);
             ignoreNewlines(compiler);
-            if(!match(compiler, TOKEN_COMMA)) break;
+            if(!match(compiler, TokenType::Comma)) break;
             ignoreNewlines(compiler);
           }
 
           ignoreNewlines(compiler);
-          consume(compiler, TOKEN_RIGHT_PAREN, 
+          consume(compiler, TokenType::RightParen,
             "Expected ')' after grouped attributes.");
         }
       }
@@ -3416,9 +3365,8 @@ static bool matchAttribute(Compiler* compiler) {
       {
         error(compiler, "Expect an equal, newline or grouping after an attribute key.");
       }
-      if(IS_OBJ(group)) wrenPopRoot(vm);
     }
-    else 
+    else
     {
       error(compiler, "Expect an attribute definition after #.");
     }
@@ -3442,77 +3390,71 @@ static bool method(Compiler* compiler, Variable classVariable)
   }
 
   // TODO: What about foreign constructors?
-  bool isForeign = match(compiler, TOKEN_FOREIGN);
-  bool isStatic = match(compiler, TOKEN_STATIC);
+  bool isForeign = match(compiler, TokenType::Foreign);
+  bool isStatic = match(compiler, TokenType::Static);
   compiler->enclosingClass->inStatic = isStatic;
-    
-  SignatureFn signatureFn = rules[compiler->parser->current.type].method;
+
+  SignatureFn signatureFn = getRule(compiler->parser->current.type).method;
   nextToken(compiler->parser);
-  
+
   if (signatureFn == nullptr)
   {
     error(compiler, "Expect method definition.");
     return false;
   }
-  
+
   // Build the method signature.
-  Signature signature = signatureFromToken(compiler, SIG_GETTER);
+  Signature signature = signatureFromToken(compiler, SignatureType::Getter);
   compiler->enclosingClass->signature = &signature;
 
-  Compiler methodCompiler;
-  initCompiler(&methodCompiler, compiler->parser, compiler, true);
+  Compiler methodCompiler(compiler->parser, compiler, true);
 
   // Compile the method signature.
   signatureFn(&methodCompiler, &signature);
 
-  methodCompiler.isInitializer = signature.type == SIG_INITIALIZER;
-  
-  if (isStatic && signature.type == SIG_INITIALIZER)
+  methodCompiler.isInitializer = signature.type == SignatureType::Initializer;
+
+  if (isStatic && signature.type == SignatureType::Initializer)
   {
     error(compiler, "A constructor cannot be static.");
   }
-  
-  // Include the full signature in debug messages in stack traces.
-  char fullSignature[MAX_METHOD_SIGNATURE];
-  int length;
-  signatureToString(&signature, fullSignature, &length);
 
-  // Copy any attributes the compiler collected into the enclosing class 
-  copyMethodAttributes(compiler, isForeign, isStatic, fullSignature, length);
+  // Include the full signature in debug messages in stack traces.
+  SignatureText fullSignature(signature);
+
+  // Copy any attributes the compiler collected into the enclosing class
+  copyMethodAttributes(compiler, isForeign, isStatic, fullSignature);
 
   // Check for duplicate methods. Doesn't matter that it's already been
   // defined, error will discard bytecode anyway.
   // Check if the method table already contains this symbol
-  int methodSymbol = declareMethod(compiler, &signature, fullSignature, length);
-  
+  int methodSymbol = declareMethod(compiler, signature, fullSignature);
+
   if (isForeign)
   {
     // Define a constant for the signature.
-    emitConstant(compiler, wrenNewStringLength(compiler->parser->vm,
-                                               fullSignature, length));
+    emitConstant(compiler, wrenNewString(compiler->vm(), fullSignature));
 
-    // We don't need the function we started compiling in the parameter list
-    // any more.
-    methodCompiler.parser->vm->compiler = methodCompiler.parent;
+    // We don't need the function we started compiling in the parameter list.
   }
   else
   {
-    consume(compiler, TOKEN_LEFT_BRACE, "Expect '{' to begin method body.");
+    consume(compiler, TokenType::LeftBrace, "Expect '{' to begin method body.");
     finishBody(&methodCompiler);
-    endCompiler(&methodCompiler, fullSignature, length);
+    endCompiler(&methodCompiler, fullSignature);
   }
-  
+
   // Define the method. For a constructor, this defines the instance
   // initializer method.
   defineMethod(compiler, classVariable, isStatic, methodSymbol);
 
-  if (signature.type == SIG_INITIALIZER)
+  if (signature.type == SignatureType::Initializer)
   {
     // Also define a matching constructor method on the metaclass.
-    signature.type = SIG_METHOD;
-    int constructorSymbol = signatureSymbol(compiler, &signature);
-    
-    createConstructor(compiler, &signature, methodSymbol);
+    signature.type = SignatureType::Method;
+    int constructorSymbol = signatureSymbol(compiler, signature);
+
+    createConstructor(compiler, signature, methodSymbol);
     defineMethod(compiler, classVariable, true, constructorSymbol);
   }
 
@@ -3525,23 +3467,23 @@ static void classDefinition(Compiler* compiler, bool isForeign)
 {
   // Create a variable to store the class in.
   Variable classVariable;
-  classVariable.scope = compiler->scopeDepth == -1 ? SCOPE_MODULE : SCOPE_LOCAL;
+  classVariable.scope = compiler->scopeDepth == -1 ? Scope::Module : Scope::Local;
   classVariable.index = declareNamedVariable(compiler);
-  
+
   // Create shared class name value
-  Value classNameString = wrenNewStringLength(compiler->parser->vm,
-      compiler->parser->previous.start, compiler->parser->previous.length);
-  
-  // Create class name string to track method duplicates
-  ObjString* className = AS_STRING(classNameString);
-  
+  Value classNameString = wrenNewString(
+      compiler->vm(), compiler->parser->previous.text);
+
+  // The constant below doesn't keep it alive if there is an equal one already.
+  Root classNameRoot(compiler->vm(), classNameString);
+
   // Make a string constant for the name.
   emitConstant(compiler, classNameString);
 
   // Load the superclass (if there is one).
-  if (match(compiler, TOKEN_IS))
+  if (match(compiler, TokenType::Is))
   {
-    parsePrecedence(compiler, PREC_CALL);
+    parsePrecedence(compiler, Precedence::Call);
   }
   else
   {
@@ -3569,53 +3511,39 @@ static void classDefinition(Compiler* compiler, bool isForeign)
   // have upvalues referencing them.
   pushScope(compiler);
 
-  ClassInfo classInfo;
-  classInfo.isForeign = isForeign;
-  classInfo.name = className;
-
-  // Allocate attribute maps if necessary. 
-  // A method will allocate the methods one if needed
-  classInfo.classAttributes = compiler->attributes->count > 0 
-        ? wrenNewMap(compiler->parser->vm) 
-        : nullptr;
-  classInfo.methodAttributes = nullptr;
-  // Copy any existing attributes into the class
-  if (classInfo.classAttributes != nullptr)
-  {
-    wrenPushRoot(compiler->parser->vm, (Obj*)classInfo.classAttributes);
-  }
-  copyAttributes(compiler, classInfo.classAttributes);
-  if (classInfo.classAttributes != nullptr) wrenPopRoot(compiler->parser->vm);
-
-  // Set up a symbol table for the class's fields. We'll initially compile
-  // them to slots starting at zero. When the method is bound to the class, the
-  // bytecode will be adjusted by [wrenBindMethod] to take inherited fields
-  // into account.
-  wrenSymbolTableInit(&classInfo.fields);
-  
-  // Set up symbol buffers to track duplicate static and instance methods.
-  classInfo.methods.init();
-  classInfo.staticMethods.init();
+  // Its symbol table for the fields will initially compile them to slots starting
+  // at zero. When the method is bound to the class, the bytecode will be adjusted
+  // by [wrenBindMethod] to take inherited fields into account.
+  ClassInfo classInfo(compiler->vm(), classNameString.as<ObjString>(),
+                      isForeign);
   compiler->enclosingClass = &classInfo;
 
+  // Copy any existing attributes into the class. A method will allocate the map
+  // for the methods if needed.
+  if (compiler->attributes->count > 0)
+  {
+    classInfo.classAttributes = wrenNewMap(compiler->vm());
+  }
+  copyAttributes(compiler, classInfo.classAttributes);
+
   // Compile the method definitions.
-  consume(compiler, TOKEN_LEFT_BRACE, "Expect '{' after class declaration.");
+  consume(compiler, TokenType::LeftBrace, "Expect '{' after class declaration.");
   matchLine(compiler);
 
-  while (!match(compiler, TOKEN_RIGHT_BRACE))
+  while (!match(compiler, TokenType::RightBrace))
   {
     if (!method(compiler, classVariable)) break;
-    
+
     // Don't require a newline after the last definition.
-    if (match(compiler, TOKEN_RIGHT_BRACE)) break;
+    if (match(compiler, TokenType::RightBrace)) break;
 
     consumeLine(compiler, "Expect newline after definition in class.");
   }
-  
-  // If any attributes are present, 
+
+  // If any attributes are present,
   // instantiate a ClassAttributes instance for the class
   // and send it over to CODE_END_CLASS
-  bool hasAttr = classInfo.classAttributes != nullptr || 
+  bool hasAttr = classInfo.classAttributes != nullptr ||
                  classInfo.methodAttributes != nullptr;
   if(hasAttr) {
     emitClassAttributes(compiler, &classInfo);
@@ -3629,14 +3557,10 @@ static void classDefinition(Compiler* compiler, bool isForeign)
   // Update the class with the number of fields.
   if (!isForeign)
   {
-    compiler->fn->code.data[numFieldsInstruction] =
-        (uint8_t)classInfo.fields.count;
+    compiler->fn->code[numFieldsInstruction] =
+        static_cast<uint8_t>(classInfo.fields.count);
   }
-  
-  // Clear symbol tables for tracking field and method names.
-  wrenSymbolTableClear(compiler->parser->vm, &classInfo.fields);
-  classInfo.methods.clear(compiler->parser->vm);
-  classInfo.staticMethods.clear(compiler->parser->vm);
+
   compiler->enclosingClass = nullptr;
   popScope(compiler);
 }
@@ -3658,7 +3582,7 @@ static void classDefinition(Compiler* compiler, bool isForeign)
 static void import(Compiler* compiler)
 {
   ignoreNewlines(compiler);
-  consume(compiler, TOKEN_STRING, "Expect a string after 'import'.");
+  consume(compiler, TokenType::String, "Expect a string after 'import'.");
   int moduleConstant = addConstant(compiler, compiler->parser->previous.value);
 
   // Load the module.
@@ -3666,30 +3590,28 @@ static void import(Compiler* compiler)
 
   // Discard the unused result value from calling the module body's closure.
   emitOp(compiler, CODE_POP);
-  
+
   // The for clause is optional.
-  if (!match(compiler, TOKEN_FOR)) return;
+  if (!match(compiler, TokenType::For)) return;
 
   // Compile the comma-separated list of variables to import.
   do
   {
     ignoreNewlines(compiler);
-    
-    consume(compiler, TOKEN_NAME, "Expect variable name.");
-    
-    // We need to hold onto the source variable, 
+
+    consume(compiler, TokenType::Name, "Expect variable name.");
+
+    // We need to hold onto the source variable,
     // in order to reference it in the import later
     Token sourceVariableToken = compiler->parser->previous;
 
     // Define a string constant for the original variable name.
     int sourceVariableConstant = addConstant(compiler,
-          wrenNewStringLength(compiler->parser->vm,
-                        sourceVariableToken.start,
-                        sourceVariableToken.length));
+          wrenNewString(compiler->vm(), sourceVariableToken.text));
 
     // Store the symbol we care about for the variable
     int slot = -1;
-    if(match(compiler, TOKEN_AS))
+    if(match(compiler, TokenType::As))
     {
       //import "module" for Source as Dest
       //Use 'Dest' as the name by declaring a new variable for it.
@@ -3708,7 +3630,7 @@ static void import(Compiler* compiler)
 
     // Store the result in the variable here.
     defineVariable(compiler, slot);
-  } while (match(compiler, TOKEN_COMMA));
+  } while (match(compiler, TokenType::Comma));
 }
 
 // Compiles a "var" variable definition statement.
@@ -3716,11 +3638,11 @@ static void variableDefinition(Compiler* compiler)
 {
   // Grab its name, but don't declare it yet. A (local) variable shouldn't be
   // in scope in its own initializer.
-  consume(compiler, TOKEN_NAME, "Expect variable name.");
+  consume(compiler, TokenType::Name, "Expect variable name.");
   Token nameToken = compiler->parser->previous;
 
   // Compile the initializer.
-  if (match(compiler, TOKEN_EQ))
+  if (match(compiler, TokenType::Eq))
   {
     ignoreNewlines(compiler);
     expression(compiler);
@@ -3739,32 +3661,32 @@ static void variableDefinition(Compiler* compiler)
 // Compiles a "definition". These are the statements that bind new variables.
 // They can only appear at the top level of a block and are prohibited in places
 // like the non-curly body of an if or while.
-void definition(Compiler* compiler)
+static void definition(Compiler* compiler)
 {
   if(matchAttribute(compiler)) {
     definition(compiler);
     return;
   }
 
-  if (match(compiler, TOKEN_CLASS))
+  if (match(compiler, TokenType::Class))
   {
     classDefinition(compiler, false);
     return;
   }
-  else if (match(compiler, TOKEN_FOREIGN))
+  else if (match(compiler, TokenType::Foreign))
   {
-    consume(compiler, TOKEN_CLASS, "Expect 'class' after 'foreign'.");
+    consume(compiler, TokenType::Class, "Expect 'class' after 'foreign'.");
     classDefinition(compiler, true);
     return;
   }
 
   disallowAttributes(compiler);
 
-  if (match(compiler, TOKEN_IMPORT))
+  if (match(compiler, TokenType::Import))
   {
     import(compiler);
   }
-  else if (match(compiler, TOKEN_VAR))
+  else if (match(compiler, TokenType::Var))
   {
     variableDefinition(compiler);
   }
@@ -3779,36 +3701,14 @@ ObjFn* wrenCompile(WrenVM* vm, ObjModule* module, const char* source,
 {
   // Skip the UTF-8 BOM if there is one.
   if (strncmp(source, "\xEF\xBB\xBF", 3) == 0) source += 3;
-  
-  Parser parser;
-  parser.vm = vm;
-  parser.module = module;
-  parser.source = source;
 
-  parser.tokenStart = source;
-  parser.currentChar = source;
-  parser.currentLine = 1;
-  parser.numParens = 0;
-
-  // Zero-init the tokens. The garbage collector looks at all three of them, and
-  // can run before they are read.
-  parser.next.type = TOKEN_ERROR;
-  parser.next.start = source;
-  parser.next.length = 0;
-  parser.next.line = 0;
-  parser.next.value = UNDEFINED_VAL;
-  parser.current = parser.next;
-  parser.previous = parser.next;
-
-  parser.printErrors = printErrors;
-  parser.hasError = false;
+  Parser parser(vm, module, source, printErrors);
 
   int numExistingVariables = module->variables.count;
 
   // From here on the VM knows about the compiler, and through it keeps the
   // values of the parser's tokens alive.
-  Compiler compiler;
-  initCompiler(&compiler, &parser, nullptr, false);
+  Compiler compiler(&parser, nullptr, false);
 
   // Read the first token into next
   nextToken(&parser);
@@ -3820,44 +3720,43 @@ ObjFn* wrenCompile(WrenVM* vm, ObjModule* module, const char* source,
   if (isExpression)
   {
     expression(&compiler);
-    consume(&compiler, TOKEN_EOF, "Expect end of expression.");
+    consume(&compiler, TokenType::Eof, "Expect end of expression.");
   }
   else
   {
-    while (!match(&compiler, TOKEN_EOF))
+    while (!match(&compiler, TokenType::Eof))
     {
       definition(&compiler);
-      
+
       // If there is no newline, it must be the end of file on the same line.
       if (!matchLine(&compiler))
       {
-        consume(&compiler, TOKEN_EOF, "Expect end of file.");
+        consume(&compiler, TokenType::Eof, "Expect end of file.");
         break;
       }
     }
-    
+
     emitOp(&compiler, CODE_END_MODULE);
   }
-  
+
   emitOp(&compiler, CODE_RETURN);
 
   // See if there are any implicitly declared module-level variables that never
   // got an explicit definition. They will have values that are numbers
   // indicating the line where the variable was first used.
-  for (int i = numExistingVariables; i < parser.module->variables.count; i++)
+  for (int i = numExistingVariables; i < module->variables.count; i++)
   {
-    if (IS_NUM(parser.module->variables.data[i]))
+    if (module->variables[i].isNum())
     {
       // Synthesize a token for the original use site.
-      parser.previous.type = TOKEN_NAME;
-      parser.previous.start = parser.module->variableNames.data[i]->value;
-      parser.previous.length = parser.module->variableNames.data[i]->length;
-      parser.previous.line = (int)AS_NUM(parser.module->variables.data[i]);
+      parser.previous.type = TokenType::Name;
+      parser.previous.text = module->variableNames[i]->text();
+      parser.previous.line = static_cast<int>(module->variables[i].asNum());
       error(&compiler, "Variable is used but not defined.");
     }
   }
-  
-  return endCompiler(&compiler, "(script)", 8);
+
+  return endCompiler(&compiler, "(script)");
 }
 
 void wrenBindMethodCode(ObjClass* classObj, ObjFn* fn)
@@ -3865,7 +3764,7 @@ void wrenBindMethodCode(ObjClass* classObj, ObjFn* fn)
   int ip = 0;
   for (;;)
   {
-    Code instruction = (Code)fn->code.data[ip];
+    Code instruction = static_cast<Code>(fn->code[ip]);
     switch (instruction)
     {
       case CODE_LOAD_FIELD:
@@ -3875,7 +3774,7 @@ void wrenBindMethodCode(ObjClass* classObj, ObjFn* fn)
         // Shift this class's fields down past the inherited ones. We don't
         // check for overflow here because we'll see if the number of fields
         // overflows when the subclass is created.
-        fn->code.data[ip + 1] += classObj->superclass->numFields;
+        fn->code[ip + 1] += classObj->superclass->numFields;
         break;
 
       case CODE_SUPER_0:
@@ -3897,16 +3796,16 @@ void wrenBindMethodCode(ObjClass* classObj, ObjFn* fn)
       case CODE_SUPER_16:
       {
         // Fill in the constant slot with a reference to the superclass.
-        int constant = (fn->code.data[ip + 3] << 8) | fn->code.data[ip + 4];
-        fn->constants.data[constant] = OBJ_VAL(classObj->superclass);
+        int constant = (fn->code[ip + 3] << 8) | fn->code[ip + 4];
+        fn->constants[constant] = Value(classObj->superclass);
         break;
       }
 
       case CODE_CLOSURE:
       {
         // Bind the nested closure too.
-        int constant = (fn->code.data[ip + 1] << 8) | fn->code.data[ip + 2];
-        wrenBindMethodCode(classObj, AS_FN(fn->constants.data[constant]));
+        int constant = (fn->code[ip + 1] << 8) | fn->code[ip + 2];
+        wrenBindMethodCode(classObj, fn->constants[constant].as<ObjFn>());
         break;
       }
 
@@ -3931,24 +3830,18 @@ void wrenMarkCompiler(WrenVM* vm, Compiler* compiler)
   // tracks the innermost one.
   do
   {
-    wrenGrayObj(vm, (Obj*)compiler->fn);
-    wrenGrayObj(vm, (Obj*)compiler->constants);
-    wrenGrayObj(vm, (Obj*)compiler->attributes);
-    
+    wrenGrayObj(vm, compiler->fn);
+    wrenGrayObj(vm, compiler->constants);
+    wrenGrayObj(vm, compiler->attributes);
+
     if (compiler->enclosingClass != nullptr)
     {
-      wrenBlackenSymbolTable(vm, &compiler->enclosingClass->fields);
-
-      if(compiler->enclosingClass->methodAttributes != nullptr) 
-      {
-        wrenGrayObj(vm, (Obj*)compiler->enclosingClass->methodAttributes);
-      }
-      if(compiler->enclosingClass->classAttributes != nullptr) 
-      {
-        wrenGrayObj(vm, (Obj*)compiler->enclosingClass->classAttributes);
-      }
+      const ClassInfo& classInfo = *compiler->enclosingClass;
+      wrenBlackenSymbolTable(vm, classInfo.fields);
+      wrenGrayObj(vm, classInfo.methodAttributes);
+      wrenGrayObj(vm, classInfo.classAttributes);
     }
-    
+
     compiler = compiler->parent;
   }
   while (compiler != nullptr);
@@ -3956,143 +3849,136 @@ void wrenMarkCompiler(WrenVM* vm, Compiler* compiler)
 
 // Helpers for Attributes
 
-// Throw an error if any attributes were found preceding, 
+// Throw an error if any attributes were found preceding,
 // and clear the attributes so the error doesn't keep happening.
 static void disallowAttributes(Compiler* compiler)
 {
   if (compiler->numAttributes > 0)
   {
     error(compiler, "Attributes can only specified before a class or a method");
-    wrenMapClear(compiler->parser->vm, compiler->attributes);
+    wrenMapClear(compiler->attributes);
     compiler->numAttributes = 0;
   }
 }
 
 // Add an attribute to a given group in the compiler attribues map
-static void addToAttributeGroup(Compiler* compiler, 
-                                Value group, Value key, Value value) 
+static void addToAttributeGroup(Compiler* compiler,
+                                Value group, Value key, Value value)
 {
-  WrenVM* vm = compiler->parser->vm;
+  WrenVM* vm = compiler->vm();
 
-  if(IS_OBJ(group)) wrenPushRoot(vm, AS_OBJ(group));
-  if(IS_OBJ(key))   wrenPushRoot(vm, AS_OBJ(key));
-  if(IS_OBJ(value)) wrenPushRoot(vm, AS_OBJ(value));
+  Root groupRoot(vm, group);
+  Root keyRoot(vm, key);
+  Root valueRoot(vm, value);
 
   Value groupMapValue = wrenMapGet(compiler->attributes, group);
-  if(IS_UNDEFINED(groupMapValue)) 
+  if(groupMapValue.isUndefined())
   {
-    groupMapValue = OBJ_VAL(wrenNewMap(vm));
-    wrenPushRoot(vm, AS_OBJ(groupMapValue));
+    groupMapValue = Value(wrenNewMap(vm));
+    Root groupMapValueRoot(vm, groupMapValue);
     wrenMapSet(vm, compiler->attributes, group, groupMapValue);
-    wrenPopRoot(vm);
   }
 
-  //we store them as a map per so we can maintain duplicate keys 
+  //we store them as a map per so we can maintain duplicate keys
   //group = { key:[value, ...], }
-  ObjMap* groupMap = AS_MAP(groupMapValue);
+  ObjMap* groupMap = groupMapValue.as<ObjMap>();
 
   //var keyItems = group[key]
-  //if(!keyItems) keyItems = group[key] = [] 
+  //if(!keyItems) keyItems = group[key] = []
   Value keyItemsValue = wrenMapGet(groupMap, key);
-  if(IS_UNDEFINED(keyItemsValue)) 
+  if(keyItemsValue.isUndefined())
   {
-    keyItemsValue = OBJ_VAL(wrenNewList(vm, 0));
-    wrenPushRoot(vm, AS_OBJ(keyItemsValue));
+    keyItemsValue = Value(wrenNewList(vm, 0));
+    Root keyItemsValueRoot(vm, keyItemsValue);
     wrenMapSet(vm, groupMap, key, keyItemsValue);
-    wrenPopRoot(vm);
   }
 
   //keyItems.add(value)
-  ObjList* keyItems = AS_LIST(keyItemsValue);
-  keyItems->elements.write(vm, value);
+  ObjList* keyItems = keyItemsValue.as<ObjList>();
+  keyItems->elements.write(value);
 
-  if(IS_OBJ(group)) wrenPopRoot(vm);
-  if(IS_OBJ(key))   wrenPopRoot(vm);
-  if(IS_OBJ(value)) wrenPopRoot(vm);
 }
 
-
 // Emit the attributes in the give map onto the stack
-static void emitAttributes(Compiler* compiler, ObjMap* attributes) 
+static void emitAttributes(Compiler* compiler, ObjMap* attributes)
 {
   // Instantiate a new map for the attributes
   loadCoreVariable(compiler, "Map");
-  callMethod(compiler, 0, "new()", 5);
+  callMethod(compiler, 0, "new()");
 
   // The attributes are stored as group = { key:[value, value, ...] }
   // so our first level is the group map
   for(uint32_t groupIdx = 0; groupIdx < attributes->capacity; groupIdx++)
   {
-    const MapEntry* groupEntry = &attributes->entries[groupIdx];
-    if(IS_UNDEFINED(groupEntry->key)) continue;
+    const MapEntry& groupEntry = attributes->entries[groupIdx];
+    if(groupEntry.key.isUndefined()) continue;
     //group key
-    emitConstant(compiler, groupEntry->key);
+    emitConstant(compiler, groupEntry.key);
 
     //group value is gonna be a map
     loadCoreVariable(compiler, "Map");
-    callMethod(compiler, 0, "new()", 5);
+    callMethod(compiler, 0, "new()");
 
-    ObjMap* groupItems = AS_MAP(groupEntry->value);
+    ObjMap* groupItems = groupEntry.value.as<ObjMap>();
     for(uint32_t itemIdx = 0; itemIdx < groupItems->capacity; itemIdx++)
     {
-      const MapEntry* itemEntry = &groupItems->entries[itemIdx];
-      if(IS_UNDEFINED(itemEntry->key)) continue;
+      const MapEntry& itemEntry = groupItems->entries[itemIdx];
+      if(itemEntry.key.isUndefined()) continue;
 
-      emitConstant(compiler, itemEntry->key);
+      emitConstant(compiler, itemEntry.key);
       // Attribute key value, key = []
       loadCoreVariable(compiler, "List");
-      callMethod(compiler, 0, "new()", 5);
+      callMethod(compiler, 0, "new()");
       // Add the items to the key list
-      ObjList* items = AS_LIST(itemEntry->value);
+      ObjList* items = itemEntry.value.as<ObjList>();
       for(int itemIdx = 0; itemIdx < items->elements.count; ++itemIdx)
       {
-        emitConstant(compiler, items->elements.data[itemIdx]);
-        callMethod(compiler, 1, "addCore_(_)", 11);
+        emitConstant(compiler, items->elements[itemIdx]);
+        callMethod(compiler, 1, "addCore_(_)");
       }
       // Add the list to the map
-      callMethod(compiler, 2, "addCore_(_,_)", 13);
+      callMethod(compiler, 2, "addCore_(_,_)");
     }
 
     // Add the key/value to the map
-    callMethod(compiler, 2, "addCore_(_,_)", 13);
+    callMethod(compiler, 2, "addCore_(_,_)");
   }
 
 }
 
-// Methods are stored as method <-> attributes, so we have to have 
+// Methods are stored as method <-> attributes, so we have to have
 // an indirection to resolve for methods
 static void emitAttributeMethods(Compiler* compiler, ObjMap* attributes)
 {
     // Instantiate a new map for the attributes
   loadCoreVariable(compiler, "Map");
-  callMethod(compiler, 0, "new()", 5);
+  callMethod(compiler, 0, "new()");
 
   for(uint32_t methodIdx = 0; methodIdx < attributes->capacity; methodIdx++)
   {
-    const MapEntry* methodEntry = &attributes->entries[methodIdx];
-    if(IS_UNDEFINED(methodEntry->key)) continue;
-    emitConstant(compiler, methodEntry->key);
-    ObjMap* attributeMap = AS_MAP(methodEntry->value);
+    const MapEntry& methodEntry = attributes->entries[methodIdx];
+    if(methodEntry.key.isUndefined()) continue;
+    emitConstant(compiler, methodEntry.key);
+    ObjMap* attributeMap = methodEntry.value.as<ObjMap>();
     emitAttributes(compiler, attributeMap);
-    callMethod(compiler, 2, "addCore_(_,_)", 13);
+    callMethod(compiler, 2, "addCore_(_,_)");
   }
 }
-
 
 // Emit the final ClassAttributes that exists at runtime
 static void emitClassAttributes(Compiler* compiler, ClassInfo* classInfo)
 {
   loadCoreVariable(compiler, "ClassAttributes");
 
-  classInfo->classAttributes 
-    ? emitAttributes(compiler, classInfo->classAttributes) 
+  classInfo->classAttributes
+    ? emitAttributes(compiler, classInfo->classAttributes)
     : null(compiler, false);
 
-  classInfo->methodAttributes 
-    ? emitAttributeMethods(compiler, classInfo->methodAttributes) 
+  classInfo->methodAttributes
+    ? emitAttributeMethods(compiler, classInfo->methodAttributes)
     : null(compiler, false);
 
-  callMethod(compiler, 2, "new(_,_)", 8);
+  callMethod(compiler, 2, "new(_,_)");
 }
 
 // Copy the current attributes stored in the compiler into a destination map
@@ -4104,57 +3990,46 @@ static void copyAttributes(Compiler* compiler, ObjMap* into)
   if(compiler->attributes->count == 0) return;
   if(into == nullptr) return;
 
-  WrenVM* vm = compiler->parser->vm;
-  
-  // Note we copy the actual values as is since we'll take ownership 
+  WrenVM* vm = compiler->vm();
+
+  // Note we copy the actual values as is since we'll take ownership
   // and clear the original map
   for(uint32_t attrIdx = 0; attrIdx < compiler->attributes->capacity; attrIdx++)
   {
-    const MapEntry* attrEntry = &compiler->attributes->entries[attrIdx];
-    if(IS_UNDEFINED(attrEntry->key)) continue;
-    wrenMapSet(vm, into, attrEntry->key, attrEntry->value);
+    const MapEntry& attrEntry = compiler->attributes->entries[attrIdx];
+    if(attrEntry.key.isUndefined()) continue;
+    wrenMapSet(vm, into, attrEntry.key, attrEntry.value);
   }
-  
-  wrenMapClear(vm, compiler->attributes);
+
+  wrenMapClear(compiler->attributes);
 }
 
 // Copy the current attributes stored in the compiler into the method specific
 // attributes for the current enclosingClass.
 // This also resets the counter, since the intent is to consume the attributes
 static void copyMethodAttributes(Compiler* compiler, bool isForeign,
-            bool isStatic, const char* fullSignature, int32_t length) 
+                                 bool isStatic, std::string_view fullSignature)
 {
   compiler->numAttributes = 0;
 
   if(compiler->attributes->count == 0) return;
 
-  WrenVM* vm = compiler->parser->vm;
-  
+  WrenVM* vm = compiler->vm();
+
   // Make a map for this method to copy into
   ObjMap* methodAttr = wrenNewMap(vm);
-  wrenPushRoot(vm, (Obj*)methodAttr);
+  Root methodAttrRoot(vm, methodAttr);
   copyAttributes(compiler, methodAttr);
-
-  // Include 'foreign static ' in front as needed
-  int32_t fullLength = length;
-  if(isForeign) fullLength += 8;
-  if(isStatic) fullLength += 7;
-  char fullSignatureWithPrefix[MAX_METHOD_SIGNATURE + 8 + 7];
-  const char* foreignPrefix = isForeign ? "foreign " : "";
-  const char* staticPrefix = isStatic ? "static " : "";
-  sprintf(fullSignatureWithPrefix, "%s%s%.*s", foreignPrefix, staticPrefix, 
-                                               length, fullSignature);
-  fullSignatureWithPrefix[fullLength] = '\0';
 
   if(compiler->enclosingClass->methodAttributes == nullptr) {
     compiler->enclosingClass->methodAttributes = wrenNewMap(vm);
   }
-  
-  // Store the method attributes in the class map
-  Value key = wrenNewStringLength(vm, fullSignatureWithPrefix, fullLength);
-  wrenPushRoot(vm, AS_OBJ(key));
-  wrenMapSet(vm, compiler->enclosingClass->methodAttributes, key, OBJ_VAL(methodAttr));
-  wrenPopRoot(vm); // key.
 
-  wrenPopRoot(vm); // methodAttr.
+  // Store the method attributes in the class map, by the name of the method
+  // with 'foreign static ' in front as needed.
+  Value key = wrenConcatenate(vm, {isForeign ? "foreign " : "",
+                                   isStatic ? "static " : "", fullSignature});
+  Root keyRoot(vm, key);
+  wrenMapSet(vm, compiler->enclosingClass->methodAttributes, key,
+             Value(methodAttr));
 }

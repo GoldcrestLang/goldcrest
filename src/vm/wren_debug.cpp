@@ -4,18 +4,18 @@
 
 // A stack trace of more than twice this many frames is only reported at its ends:
 // this many frames from each. (Runaway recursion has tens of thousands.)
-#define TRACE_END_FRAMES 20
+static constexpr int TRACE_END_FRAMES = 20;
 
 void wrenDebugPrintStackTrace(WrenVM* vm)
 {
   // Bail if the host doesn't enable printing errors.
   if (vm->config.errorFn == nullptr) return;
-  
+
   ObjFiber* fiber = vm->fiber;
-  if (IS_STRING(fiber->error))
+  if (fiber->error.is<ObjString>())
   {
     vm->config.errorFn(vm, WREN_ERROR_RUNTIME,
-                       nullptr, -1, AS_CSTRING(fiber->error));
+                       nullptr, -1, fiber->error.as<ObjString>()->value);
   }
   else
   {
@@ -39,75 +39,66 @@ void wrenDebugPrintStackTrace(WrenVM* vm)
 
     // Skip over stub functions for calling methods from the C API.
     if (fn->module == nullptr) continue;
-    
+
     // The built-in core module has no name. We explicitly omit it from stack
     // traces since we don't want to highlight to a user the implementation
     // detail of what part of the core module is written in C and what is Wren.
     if (fn->module->name == nullptr) continue;
-    
+
     // -1 because IP has advanced past the instruction that it just executed.
     int line = fn->debug->sourceLines.data[frame->ip - fn->code.data - 1];
     vm->config.errorFn(vm, WREN_ERROR_STACK_TRACE,
                        fn->module->name->value, line,
-                       fn->debug->name);
+                       fn->debug->name.get());
   }
 }
 
-static void dumpObject(Obj* obj)
+static void dumpObject(const Obj* obj)
 {
+  const void* address = obj;
   switch (obj->type)
   {
-    case OBJ_CLASS:
-      printf("[class %s %p]", ((ObjClass*)obj)->name->value, obj);
+    case ObjType::Class:
+      printf("[class %s %p]",
+             static_cast<const ObjClass*>(obj)->name->value, address);
       break;
-    case OBJ_CLOSURE: printf("[closure %p]", obj); break;
-    case OBJ_FIBER: printf("[fiber %p]", obj); break;
-    case OBJ_FN: printf("[fn %p]", obj); break;
-    case OBJ_FOREIGN: printf("[foreign %p]", obj); break;
-    case OBJ_INSTANCE: printf("[instance %p]", obj); break;
-    case OBJ_LIST: printf("[list %p]", obj); break;
-    case OBJ_MAP: printf("[map %p]", obj); break;
-    case OBJ_MODULE: printf("[module %p]", obj); break;
-    case OBJ_RANGE: printf("[range %p]", obj); break;
-    case OBJ_STRING: printf("%s", ((ObjString*)obj)->value); break;
-    case OBJ_UPVALUE: printf("[upvalue %p]", obj); break;
-    default: printf("[unknown object %d]", obj->type); break;
+    case ObjType::Closure:  printf("[closure %p]", address); break;
+    case ObjType::Fiber:    printf("[fiber %p]", address); break;
+    case ObjType::Fn:       printf("[fn %p]", address); break;
+    case ObjType::Foreign:  printf("[foreign %p]", address); break;
+    case ObjType::Instance: printf("[instance %p]", address); break;
+    case ObjType::List:     printf("[list %p]", address); break;
+    case ObjType::Map:      printf("[map %p]", address); break;
+    case ObjType::Module:   printf("[module %p]", address); break;
+    case ObjType::Range:    printf("[range %p]", address); break;
+    case ObjType::String:
+      printf("%s", static_cast<const ObjString*>(obj)->value);
+      break;
+    case ObjType::Upvalue:  printf("[upvalue %p]", address); break;
   }
 }
 
 void wrenDumpValue(Value value)
 {
-#if WREN_NAN_TAGGING
-  if (IS_NUM(value))
+  if (value.isNum())
   {
-    printf("%.14g", AS_NUM(value));
+    printf("%.14g", value.asNum());
   }
-  else if (IS_OBJ(value))
+  else if (value.isObj())
   {
-    dumpObject(AS_OBJ(value));
+    dumpObject(value.asObj());
   }
   else
   {
-    switch (GET_TAG(value))
+    switch (value.tag())
     {
-      case TAG_FALSE:     printf("false"); break;
-      case TAG_NAN:       printf("NaN"); break;
-      case TAG_NULL:      printf("null"); break;
-      case TAG_TRUE:      printf("true"); break;
-      case TAG_UNDEFINED: UNREACHABLE();
+      case Value::Tag::False:     printf("false"); break;
+      case Value::Tag::NaN:       printf("NaN"); break;
+      case Value::Tag::Null:      printf("null"); break;
+      case Value::Tag::True:      printf("true"); break;
+      case Value::Tag::Undefined: UNREACHABLE();
     }
   }
-#else
-  switch (value.type)
-  {
-    case VAL_FALSE:     printf("false"); break;
-    case VAL_NULL:      printf("null"); break;
-    case VAL_NUM:       printf("%.14g", AS_NUM(value)); break;
-    case VAL_TRUE:      printf("true"); break;
-    case VAL_OBJ:       dumpObject(AS_OBJ(value)); break;
-    case VAL_UNDEFINED: UNREACHABLE();
-  }
-#endif
 }
 
 static int dumpInstruction(WrenVM* vm, ObjFn* fn, int i, int* lastLine)
@@ -284,7 +275,7 @@ static int dumpInstruction(WrenVM* vm, ObjFn* fn, int i, int* lastLine)
       printf("%-16s %5d ", "CLOSURE", constant);
       wrenDumpValue(fn->constants.data[constant]);
       printf(" ");
-      ObjFn* loadedFn = AS_FN(fn->constants.data[constant]);
+      ObjFn* loadedFn = fn->constants.data[constant].as<ObjFn>();
       for (int j = 0; j < loadedFn->numUpvalues; j++)
       {
         int isLocal = READ_BYTE();
@@ -298,7 +289,7 @@ static int dumpInstruction(WrenVM* vm, ObjFn* fn, int i, int* lastLine)
 
     case CODE_CONSTRUCT:         printf("CONSTRUCT\n"); break;
     case CODE_FOREIGN_CONSTRUCT: printf("FOREIGN_CONSTRUCT\n"); break;
-      
+
     case CODE_CLASS:
     {
       int numFields = READ_BYTE();
@@ -324,11 +315,11 @@ static int dumpInstruction(WrenVM* vm, ObjFn* fn, int i, int* lastLine)
              vm->methodNames.data[symbol]->value);
       break;
     }
-      
+
     case CODE_END_MODULE:
       printf("END_MODULE\n");
       break;
-      
+
     case CODE_IMPORT_MODULE:
     {
       int name = READ_SHORT();
@@ -337,7 +328,7 @@ static int dumpInstruction(WrenVM* vm, ObjFn* fn, int i, int* lastLine)
       printf("'\n");
       break;
     }
-      
+
     case CODE_IMPORT_VARIABLE:
     {
       int variable = READ_SHORT();
@@ -346,7 +337,7 @@ static int dumpInstruction(WrenVM* vm, ObjFn* fn, int i, int* lastLine)
       printf("'\n");
       break;
     }
-      
+
     case CODE_END:
       printf("END\n");
       break;
@@ -373,7 +364,7 @@ void wrenDumpCode(WrenVM* vm, ObjFn* fn)
 {
   printf("%s: %s\n",
          fn->module->name == nullptr ? "<core>" : fn->module->name->value,
-         fn->debug->name);
+         fn->debug->name.get());
 
   int i = 0;
   int lastLine = -1;
@@ -390,7 +381,7 @@ void wrenDumpCode(WrenVM* vm, ObjFn* fn)
 void wrenDumpStack(ObjFiber* fiber)
 {
   printf("(fiber %p) ", fiber);
-  for (Value* slot = fiber->stack; slot < fiber->stackTop; slot++)
+  for (Value* slot = fiber->stack.get(); slot < fiber->stackTop; slot++)
   {
     wrenDumpValue(*slot);
     printf(" | ");

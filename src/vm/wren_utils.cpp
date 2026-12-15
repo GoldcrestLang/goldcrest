@@ -3,67 +3,49 @@
 #include "wren_utils.h"
 #include "wren_vm.h"
 
-void wrenSymbolTableInit(SymbolTable* symbols)
+int wrenSymbolTableAdd(SymbolTable& symbols, std::string_view name)
 {
-  symbols->init();
+  ObjString* symbol = wrenNewString(symbols.vm, name).as<ObjString>();
+
+  Root symbolRoot(symbols.vm, symbol);
+  symbols.write(symbol);
+  return symbols.count - 1;
 }
 
-void wrenSymbolTableClear(WrenVM* vm, SymbolTable* symbols)
-{
-  symbols->clear(vm);
-}
-
-int wrenSymbolTableAdd(WrenVM* vm, SymbolTable* symbols,
-                       const char* name, size_t length)
-{
-  ObjString* symbol = AS_STRING(wrenNewStringLength(vm, name, length));
-  
-  wrenPushRoot(vm, &symbol->obj);
-  symbols->write(vm, symbol);
-  wrenPopRoot(vm);
-  
-  return symbols->count - 1;
-}
-
-int wrenSymbolTableEnsure(WrenVM* vm, SymbolTable* symbols,
-                          const char* name, size_t length)
+int wrenSymbolTableEnsure(SymbolTable& symbols, std::string_view name)
 {
   // See if the symbol is already defined.
-  int existing = wrenSymbolTableFind(symbols, name, length);
+  int existing = wrenSymbolTableFind(symbols, name);
   if (existing != -1) return existing;
 
   // New symbol, so add it.
-  return wrenSymbolTableAdd(vm, symbols, name, length);
+  return wrenSymbolTableAdd(symbols, name);
 }
 
-int wrenSymbolTableFind(const SymbolTable* symbols,
-                        const char* name, size_t length)
+int wrenSymbolTableFind(const SymbolTable& symbols, std::string_view name)
 {
   // See if the symbol is already defined.
   // TODO: O(n). Do something better.
-  for (int i = 0; i < symbols->count; i++)
+  for (int i = 0; i < symbols.count; i++)
   {
-    if (wrenStringEqualsCString(symbols->data[i], name, length)) return i;
+    if (symbols[i]->text() == name) return i;
   }
 
   return -1;
 }
 
-void wrenBlackenSymbolTable(WrenVM* vm, SymbolTable* symbolTable)
+void wrenBlackenSymbolTable(WrenVM* vm, const SymbolTable& symbols)
 {
-  for (int i = 0; i < symbolTable->count; i++)
-  {
-    wrenGrayObj(vm, &symbolTable->data[i]->obj);
-  }
-  
+  for (ObjString* symbol : symbols) wrenGrayObj(vm, symbol);
+
   // Keep track of how much memory is still in use.
-  vm->bytesAllocated += symbolTable->capacity * sizeof(*symbolTable->data);
+  vm->bytesAllocated += symbols.capacity * sizeof(ObjString*);
 }
 
 int wrenUtf8EncodeNumBytes(int value)
 {
   ASSERT(value >= 0, "Cannot encode a negative value.");
-  
+
   if (value <= 0x7f) return 1;
   if (value <= 0x7ff) return 2;
   if (value <= 0xffff) return 3;
@@ -168,7 +150,7 @@ int wrenUtf8DecodeNumBytes(uint8_t byte)
   // If the byte starts with 10xxxxx, it's the middle of a UTF-8 sequence, so
   // don't count it at all.
   if ((byte & 0xc0) == 0x80) return 0;
-  
+
   // The first byte's high bits tell us how many bytes are in the UTF-8
   // sequence.
   if ((byte & 0xf8) == 0xf0) return 4;
@@ -187,7 +169,7 @@ int wrenPowerOf2Ceil(int n)
   n |= n >> 8;
   n |= n >> 16;
   n++;
-  
+
   return n;
 }
 
