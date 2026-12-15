@@ -79,6 +79,10 @@ up its memory by recursing.
 
 - A function called with more arguments than it takes found them in its local
   variables: in `Fn.new {|a| var b = 10 ... }.call(1, 2)` b was 2.
+- A foreign method or an allocator that asked for more slots than its fiber had
+  room for left its caller reading the old, freed stack.
+- An allocator that used more slots than it had arguments broke the call of the
+  constructor: "Null does not implement 'init new()'."
 - A closure that outlives its fiber read freed memory: when the fiber was never
   resumed, or aborted, and then collected, the variables the closure shares with
   it turned into whatever came next. The closure now keeps the fiber.

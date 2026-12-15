@@ -172,6 +172,12 @@ static void getMapValue(WrenVM* vm)
   wrenGetMapValue(vm, 1, 2, 0);
 }
 
+static void roomyAllocate(WrenVM* vm)
+{
+  wrenEnsureSlots(vm, 20);
+  wrenSetSlotNewForeign(vm, 0, 0, 4);
+}
+
 WrenForeignMethodFn slotsBindMethod(const char* signature)
 {
   if (strcmp(signature, "static Slots.noSet") == 0) return noSet;
@@ -189,5 +195,6 @@ WrenForeignMethodFn slotsBindMethod(const char* signature)
 
 void slotsBindClass(const char* className, WrenForeignClassMethods* methods)
 {
-  methods->allocate = foreignClassAllocate;
+  methods->allocate = strcmp(className, "Roomy") == 0 ? roomyAllocate
+                                                      : foreignClassAllocate;
 }

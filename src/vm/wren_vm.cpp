@@ -655,9 +655,13 @@ static void createForeign(WrenVM* vm, ObjFiber* fiber, Value* stack)
   // Pass the constructor arguments to the allocator as well.
   ASSERT(vm->apiStack == nullptr, "Cannot already be in foreign call.");
   vm->apiStack = stack;
+  const int stackSize = fiber->stackSize();
 
   method.as.foreign(vm);
 
+  // The constructor is called next, with the arguments that are there: discard
+  // the slots the allocator has added.
+  fiber->stackTop = fiber->stack.get() + stackSize;
   vm->apiStack = nullptr;
 }
 
@@ -1085,6 +1089,9 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
           STORE_FRAME();
           callForeign(vm, fiber, method->as.foreign, numArgs);
           if (fiber->hasError()) RUNTIME_ERROR();
+
+          // The stack has moved if the method needed more slots than it had.
+          stackStart = frame->stackStart;
           break;
 
         case MethodType::Block:
@@ -1277,6 +1284,9 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
       STORE_FRAME();
       createForeign(vm, fiber, stackStart);
       if (fiber->hasError()) RUNTIME_ERROR();
+
+      // The stack has moved if the allocator needed more slots than it had.
+      stackStart = frame->stackStart;
       DISPATCH();
 
     CASE_CODE(CLOSURE):
