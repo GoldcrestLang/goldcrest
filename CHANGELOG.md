@@ -19,6 +19,10 @@ up its memory by recursing.
 
 ### Added
 
+- Assignment operators: `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=` and
+  `>>=`, on variables, fields, setters and subscripts. `a += b` is `a = a + b`,
+  except that what comes before the last name or subscript is evaluated once:
+  `next().count += 1` calls `next()` once.
 - `WrenConfiguration.interruptFn`, for a host to stop a script that never
   returns: the VM asks it every few thousand loop iterations and calls whether
   the script may go on.

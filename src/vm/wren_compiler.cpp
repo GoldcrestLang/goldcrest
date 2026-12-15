@@ -87,6 +87,9 @@ enum class TokenType
   EqEq,
   BangEq,
 
+  // An infix operator with a "=" after it, like "+=".
+  OperatorEq,
+
   Break,
   Continue,
   Class,
@@ -683,6 +686,13 @@ static void twoCharToken(Parser* parser, char c, TokenType two, TokenType one)
   makeToken(parser, matchChar(parser, c) ? two : one);
 }
 
+// Makes a token of the infix operator [type], or of its assignment if the next
+// character is "=".
+static void operatorToken(Parser* parser, TokenType type)
+{
+  makeToken(parser, matchChar(parser, '=') ? TokenType::OperatorEq : type);
+}
+
 // Skips the rest of the current line.
 static void skipLineComment(Parser* parser)
 {
@@ -1065,8 +1075,8 @@ static void nextToken(Parser* parser)
       case '}': makeToken(parser, TokenType::RightBrace); return;
       case ':': makeToken(parser, TokenType::Colon); return;
       case ',': makeToken(parser, TokenType::Comma); return;
-      case '*': makeToken(parser, TokenType::Star); return;
-      case '%': makeToken(parser, TokenType::Percent); return;
+      case '*': operatorToken(parser, TokenType::Star); return;
+      case '%': operatorToken(parser, TokenType::Percent); return;
       case '#': {
         // Ignore shebang on the first line.
         if (parser->currentLine == 1 && peekChar(parser) == '!' && peekNextChar(parser) == '/')
@@ -1078,14 +1088,34 @@ static void nextToken(Parser* parser)
         makeToken(parser, TokenType::Hash);
         return;
       }
-      case '^': makeToken(parser, TokenType::Caret); return;
-      case '+': makeToken(parser, TokenType::Plus); return;
-      case '-': makeToken(parser, TokenType::Minus); return;
+      case '^': operatorToken(parser, TokenType::Caret); return;
+      case '+': operatorToken(parser, TokenType::Plus); return;
+      case '-': operatorToken(parser, TokenType::Minus); return;
       case '~': makeToken(parser, TokenType::Tilde); return;
       case '?': makeToken(parser, TokenType::Question); return;
 
-      case '|': twoCharToken(parser, '|', TokenType::PipePipe, TokenType::Pipe); return;
-      case '&': twoCharToken(parser, '&', TokenType::AmpAmp, TokenType::Amp); return;
+      case '|':
+        if (matchChar(parser, '|'))
+        {
+          makeToken(parser, TokenType::PipePipe);
+        }
+        else
+        {
+          operatorToken(parser, TokenType::Pipe);
+        }
+        return;
+
+      case '&':
+        if (matchChar(parser, '&'))
+        {
+          makeToken(parser, TokenType::AmpAmp);
+        }
+        else
+        {
+          operatorToken(parser, TokenType::Amp);
+        }
+        return;
+
       case '=': twoCharToken(parser, '=', TokenType::EqEq, TokenType::Eq); return;
       case '!': twoCharToken(parser, '=', TokenType::BangEq, TokenType::Bang); return;
 
@@ -1112,13 +1142,13 @@ static void nextToken(Parser* parser)
           break;
         }
 
-        makeToken(parser, TokenType::Slash);
+        operatorToken(parser, TokenType::Slash);
         return;
 
       case '<':
         if (matchChar(parser, '<'))
         {
-          makeToken(parser, TokenType::LtLt);
+          operatorToken(parser, TokenType::LtLt);
         }
         else
         {
@@ -1129,7 +1159,7 @@ static void nextToken(Parser* parser)
       case '>':
         if (matchChar(parser, '>'))
         {
-          makeToken(parser, TokenType::GtGt);
+          operatorToken(parser, TokenType::GtGt);
         }
         else
         {
@@ -1670,7 +1700,7 @@ enum class Precedence
 {
   None,
   Lowest,
-  Assignment,    // =
+  Assignment,    // = +=
   Conditional,   // ?:
   LogicalOr,     // ||
   LogicalAnd,    // &&
@@ -2037,6 +2067,19 @@ static void methodCall(Compiler* compiler, Code instruction,
   callSignature(compiler, instruction, called);
 }
 
+// Compiles the rest of an assignment like "target += value", after the "+=" has
+// been consumed. The value of the target is on the stack; what to assign to it
+// takes its place.
+static void operatorAssignment(Compiler* compiler)
+{
+  std::string_view name = compiler->parser->previous.text;
+  name.remove_suffix(1);
+
+  ignoreNewlines(compiler);
+  expression(compiler);
+  callSignature(compiler, CODE_CALL_0, {name, SignatureType::Method, 1});
+}
+
 // Compiles a call whose name is the previously consumed token. This includes
 // getters, method calls with arguments, and setter calls.
 static void namedCall(Compiler* compiler, bool canAssign, Code instruction)
@@ -2054,6 +2097,17 @@ static void namedCall(Compiler* compiler, bool canAssign, Code instruction)
 
     // Compile the assigned value.
     expression(compiler);
+    callSignature(compiler, instruction, signature);
+  }
+  else if (canAssign && match(compiler, TokenType::OperatorEq))
+  {
+    // Call the getter on a copy of the receiver, and the setter on the receiver.
+    emitByteArg(compiler, CODE_COPY, 0);
+    callSignature(compiler, instruction, signature);
+    operatorAssignment(compiler);
+
+    signature.type = SignatureType::Setter;
+    signature.arity = 1;
     callSignature(compiler, instruction, signature);
   }
   else
@@ -2076,6 +2130,25 @@ static void loadVariable(Compiler* compiler, Variable variable)
       break;
     case Scope::Module:
       emitShortArg(compiler, CODE_LOAD_MODULE_VAR, variable.index);
+      break;
+    default:
+      UNREACHABLE();
+  }
+}
+
+// Emits the code to store the top of the stack in [variable].
+static void storeVariable(Compiler* compiler, Variable variable)
+{
+  switch (variable.scope)
+  {
+    case Scope::Local:
+      emitByteArg(compiler, CODE_STORE_LOCAL, variable.index);
+      break;
+    case Scope::Upvalue:
+      emitByteArg(compiler, CODE_STORE_UPVALUE, variable.index);
+      break;
+    case Scope::Module:
+      emitShortArg(compiler, CODE_STORE_MODULE_VAR, variable.index);
       break;
     default:
       UNREACHABLE();
@@ -2234,26 +2307,29 @@ static void field(Compiler* compiler, bool canAssign)
     }
   }
 
+  // If we're directly inside a method, use a more optimal instruction.
+  bool isInMethod = compiler->parent != nullptr &&
+                    compiler->parent->enclosingClass == enclosingClass;
+  auto emitAccess = [&](Code direct, Code general)
+  {
+    if (!isInMethod) loadThis(compiler);
+    emitByteArg(compiler, isInMethod ? direct : general, field);
+  };
+
   // If there's an "=" after a field name, it's an assignment.
-  bool isLoad = true;
   if (canAssign && match(compiler, TokenType::Eq))
   {
-    // Compile the right-hand side.
     expression(compiler);
-    isLoad = false;
-  }
-
-  // If we're directly inside a method, use a more optimal instruction.
-  if (compiler->parent != nullptr &&
-      compiler->parent->enclosingClass == enclosingClass)
-  {
-    emitByteArg(compiler, isLoad ? CODE_LOAD_FIELD_THIS : CODE_STORE_FIELD_THIS,
-                field);
+    emitAccess(CODE_STORE_FIELD_THIS, CODE_STORE_FIELD);
   }
   else
   {
-    loadThis(compiler);
-    emitByteArg(compiler, isLoad ? CODE_LOAD_FIELD : CODE_STORE_FIELD, field);
+    emitAccess(CODE_LOAD_FIELD_THIS, CODE_LOAD_FIELD);
+    if (canAssign && match(compiler, TokenType::OperatorEq))
+    {
+      operatorAssignment(compiler);
+      emitAccess(CODE_STORE_FIELD_THIS, CODE_STORE_FIELD);
+    }
   }
 
   allowLineBeforeDot(compiler);
@@ -2267,27 +2343,18 @@ static void bareName(Compiler* compiler, bool canAssign, Variable variable)
   {
     // Compile the right-hand side.
     expression(compiler);
-
-    // Emit the store instruction.
-    switch (variable.scope)
-    {
-      case Scope::Local:
-        emitByteArg(compiler, CODE_STORE_LOCAL, variable.index);
-        break;
-      case Scope::Upvalue:
-        emitByteArg(compiler, CODE_STORE_UPVALUE, variable.index);
-        break;
-      case Scope::Module:
-        emitShortArg(compiler, CODE_STORE_MODULE_VAR, variable.index);
-        break;
-      default:
-        UNREACHABLE();
-    }
+    storeVariable(compiler, variable);
     return;
   }
 
-  // Emit the load instruction.
   loadVariable(compiler, variable);
+
+  if (canAssign && match(compiler, TokenType::OperatorEq))
+  {
+    operatorAssignment(compiler);
+    storeVariable(compiler, variable);
+    return;
+  }
 
   allowLineBeforeDot(compiler);
 }
@@ -2482,6 +2549,20 @@ static void subscript(Compiler* compiler, bool canAssign)
     // Compile the assigned value.
     validateNumParameters(compiler, ++signature.arity);
     expression(compiler);
+  }
+  else if (canAssign && match(compiler, TokenType::OperatorEq))
+  {
+    // Get the element with copies of the receiver and the arguments.
+    int numArgs = std::min(signature.arity, MAX_PARAMETERS);
+    for (int i = 0; i <= numArgs; i++)
+    {
+      emitByteArg(compiler, CODE_COPY, numArgs);
+    }
+    callSignature(compiler, CODE_CALL_0, signature);
+    operatorAssignment(compiler);
+
+    signature.type = SignatureType::SubscriptSetter;
+    validateNumParameters(compiler, ++signature.arity);
   }
 
   callSignature(compiler, CODE_CALL_0, signature);
@@ -2850,6 +2931,7 @@ static int getByteCountForArguments(const uint8_t* bytecode,
     case CODE_STORE_FIELD_THIS:
     case CODE_LOAD_FIELD:
     case CODE_STORE_FIELD:
+    case CODE_COPY:
     case CODE_CLASS:
       return 1;
 

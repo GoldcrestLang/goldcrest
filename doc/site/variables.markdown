@@ -73,6 +73,18 @@ var a = "before"
 System.print(a = "after") //> after
 </pre>
 
+To change a variable by an operator, put the operator before the "=":
+
+<pre class="snippet">
+var a = 1
+a += 2
+System.print(a) //> 3
+</pre>
+
+This is the same as `a = a + 2`. It works for all of the arithmetic and bitwise
+operators: `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=` and `>>=`. A class
+has no operator of its own for it: the one it needs is `+`.
+
 If the left-hand side is some more complex expression than a bare variable name,
 then it isn't an assignment. Instead, it's calling a [setter method][].
 

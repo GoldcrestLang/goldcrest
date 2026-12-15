@@ -42,9 +42,9 @@ while (!adjectives.isDone) System.print(adjectives.call())
 ## This fork
 
 A fork of [wren-lang/wren](https://github.com/wren-lang/wren) 0.4.0, made for
-[embedding](http://wren.io/embedding/) in C++. The language is the same;
-[CHANGELOG.md](CHANGELOG.md) says what is not. The library is `src/`, with
-`src/include/wren.hpp` as its API:
+[embedding](http://wren.io/embedding/) in C++. The language is the same, with
+`+=` and its like added; [CHANGELOG.md](CHANGELOG.md) has the list. The library
+is `src/`, with `src/include/wren.hpp` as its API:
 
 ```cpp
 double add(Counter& counter, double n) { return counter.total += n; }

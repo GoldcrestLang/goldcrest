@@ -933,6 +933,13 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
       PUSH(stackStart[READ_BYTE()]);
       DISPATCH();
 
+    CASE_CODE(COPY):
+    {
+      Value value = fiber->stackTop[-1 - READ_BYTE()];
+      PUSH(value);
+      DISPATCH();
+    }
+
     CASE_CODE(LOAD_FIELD_THIS):
     {
       uint8_t field = READ_BYTE();

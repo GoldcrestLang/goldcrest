@@ -74,6 +74,9 @@ OPCODE(LOAD_FIELD, 0)
 // [arg] in it. Does not pop the value.
 OPCODE(STORE_FIELD, -1)
 
+// Pushes a copy of the value [arg] slots below the top of the stack.
+OPCODE(COPY, 1)
+
 // Pop and discard the top of stack.
 OPCODE(POP, -1)
 

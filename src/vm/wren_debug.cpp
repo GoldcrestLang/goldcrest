@@ -166,6 +166,7 @@ static int dumpInstruction(WrenVM* vm, ObjFn* fn, int i, int* lastLine)
     case CODE_LOAD_FIELD: BYTE_INSTRUCTION("LOAD_FIELD");
     case CODE_STORE_FIELD: BYTE_INSTRUCTION("STORE_FIELD");
 
+    case CODE_COPY: BYTE_INSTRUCTION("COPY");
     case CODE_POP: printf("POP\n"); break;
 
     case CODE_CALL_0:
