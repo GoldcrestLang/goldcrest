@@ -1,14 +1,14 @@
 #include <cstdio>
 #include <cstring>
 
-#include "wren.hpp"
+#include "goldcrest.hpp"
 
-static void counterAllocate(wren::Vm& vm)
+static void counterAllocate(goldcrest::Vm& vm)
 {
   vm.emplace<double>(0, 0) = vm.get<double>(1);
 }
 
-wren::ForeignClass resetStackAfterForeignConstructBindClass(
+goldcrest::ForeignClass resetStackAfterForeignConstructBindClass(
     std::string_view className)
 {
   if (className == "ResetStackForeign") return {.allocate = counterAllocate};
@@ -16,13 +16,13 @@ wren::ForeignClass resetStackAfterForeignConstructBindClass(
   return {};
 }
 
-int resetStackAfterForeignConstructRunTests(wren::Vm& vm)
+int resetStackAfterForeignConstructRunTests(goldcrest::Vm& vm)
 {
-  const wren::Handle testClass =
+  const goldcrest::Handle testClass =
       vm.variable("./test/api/reset_stack_after_foreign_construct", "Test");
 
-  const wren::Handle callConstruct = vm.method("callConstruct()");
-  const wren::Handle afterConstruct = vm.method("afterConstruct(_,_)");
+  const goldcrest::Handle callConstruct = vm.method("callConstruct()");
+  const goldcrest::Handle afterConstruct = vm.method("afterConstruct(_,_)");
 
   if (!vm.call(testClass, callConstruct)) return 1;
 

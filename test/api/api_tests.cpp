@@ -4,7 +4,7 @@
 
 static const char* testName = nullptr;
 
-wren::ForeignMethod APITest_bindForeignMethod(
+goldcrest::ForeignMethod APITest_bindForeignMethod(
     std::string_view module, std::string_view className,
     bool isStatic, std::string_view signature)
 {
@@ -31,7 +31,7 @@ wren::ForeignMethod APITest_bindForeignMethod(
            slotsBindMethod,
            userDataBindMethod})
   {
-    if (const wren::ForeignMethod method = bind(fullName)) return method;
+    if (const goldcrest::ForeignMethod method = bind(fullName)) return method;
   }
 
   fprintf(stderr, "Unknown foreign method '%s' for test '%s'\n",
@@ -39,7 +39,7 @@ wren::ForeignMethod APITest_bindForeignMethod(
   exit(1);
 }
 
-wren::ForeignClass APITest_bindForeignClass(
+goldcrest::ForeignClass APITest_bindForeignClass(
     std::string_view module, std::string_view className)
 {
   if (!module.starts_with("./test/")) return {};
@@ -48,7 +48,7 @@ wren::ForeignClass APITest_bindForeignClass(
                           resetStackAfterForeignConstructBindClass,
                           slotsBindClass})
   {
-    const wren::ForeignClass methods = bind(className);
+    const goldcrest::ForeignClass methods = bind(className);
     if (methods.allocate != nullptr) return methods;
   }
 
@@ -57,26 +57,26 @@ wren::ForeignClass APITest_bindForeignClass(
   exit(1);
 }
 
-int APITest_Run(wren::Vm& vm, const char* inTestName)
+int APITest_Run(goldcrest::Vm& vm, const char* inTestName)
 {
   testName = inTestName;
-  if (strstr(inTestName, "/call.wren") != nullptr)
+  if (strstr(inTestName, "/call.crest") != nullptr)
   {
     return callRunTests(vm);
   }
-  else if (strstr(inTestName, "/call_calls_foreign.wren") != nullptr)
+  else if (strstr(inTestName, "/call_calls_foreign.crest") != nullptr)
   {
     return callCallsForeignRunTests(vm);
   }
-  else if (strstr(inTestName, "/call_wren_call_root.wren") != nullptr)
+  else if (strstr(inTestName, "/call_goldcrest_call_root.crest") != nullptr)
   {
-    return callWrenCallRootRunTests(vm);
+    return callGoldcrestCallRootRunTests(vm);
   }
-  else if (strstr(inTestName, "/reset_stack_after_call_abort.wren") != nullptr)
+  else if (strstr(inTestName, "/reset_stack_after_call_abort.crest") != nullptr)
   {
     return resetStackAfterCallAbortRunTests(vm);
   }
-  else if (strstr(inTestName, "/reset_stack_after_foreign_construct.wren") != nullptr)
+  else if (strstr(inTestName, "/reset_stack_after_foreign_construct.crest") != nullptr)
   {
     return resetStackAfterForeignConstructRunTests(vm);
   }

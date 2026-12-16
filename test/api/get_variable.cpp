@@ -2,22 +2,22 @@
 
 #include "get_variable.h"
 
-static void beforeDefined(wren::Vm& vm)
+static void beforeDefined(goldcrest::Vm& vm)
 {
   vm.getVariable("./test/api/get_variable", "A", 0);
 }
 
-static void afterDefined(wren::Vm& vm)
+static void afterDefined(goldcrest::Vm& vm)
 {
   vm.getVariable("./test/api/get_variable", "A", 0);
 }
 
-static void afterAssigned(wren::Vm& vm)
+static void afterAssigned(goldcrest::Vm& vm)
 {
   vm.getVariable("./test/api/get_variable", "A", 0);
 }
 
-static void otherSlot(wren::Vm& vm)
+static void otherSlot(goldcrest::Vm& vm)
 {
   vm.ensureSlots(3);
   vm.getVariable("./test/api/get_variable", "B", 2);
@@ -27,12 +27,12 @@ static void otherSlot(wren::Vm& vm)
   vm.set(0, string);
 }
 
-static void otherModule(wren::Vm& vm)
+static void otherModule(goldcrest::Vm& vm)
 {
   vm.getVariable("./test/api/get_variable_module", "Variable", 0);
 }
 
-static void hasVariable(wren::Vm& vm)
+static void hasVariable(goldcrest::Vm& vm)
 {
   const std::string_view module = vm.get<std::string_view>(1);
   const std::string_view variable = vm.get<std::string_view>(2);
@@ -42,7 +42,7 @@ static void hasVariable(wren::Vm& vm)
   vm.set(0, result);
 }
 
-static void hasModule(wren::Vm& vm)
+static void hasModule(goldcrest::Vm& vm)
 {
   const std::string_view module = vm.get<std::string_view>(1);
 
@@ -51,7 +51,7 @@ static void hasModule(wren::Vm& vm)
   vm.set(0, result);
 }
 
-wren::ForeignMethod getVariableBindMethod(std::string_view signature)
+goldcrest::ForeignMethod getVariableBindMethod(std::string_view signature)
 {
   if (signature == "static GetVariable.beforeDefined()") return beforeDefined;
   if (signature == "static GetVariable.afterDefined()") return afterDefined;

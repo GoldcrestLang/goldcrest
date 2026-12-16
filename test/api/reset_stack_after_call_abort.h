@@ -1,3 +1,3 @@
-#include "wren.hpp"
+#include "goldcrest.hpp"
 
-int resetStackAfterCallAbortRunTests(wren::Vm& vm);
+int resetStackAfterCallAbortRunTests(goldcrest::Vm& vm);

@@ -1,17 +1,17 @@
 // A host that runs a script, hands it a C++ function and calls into it.
-// For more, see wren.hpp.
+// For more, see goldcrest.hpp.
 
 #include <cstdio>
 #include <string>
 
-#include "wren.hpp"
+#include "goldcrest.hpp"
 
 static std::string greet(std::string_view name)
 {
   return "Hello, " + std::string(name) + "!";
 }
 
-static constexpr wren::Binding kHost[] = {wren::method<"greet", greet>()};
+static constexpr goldcrest::Binding kHost[] = {goldcrest::method<"greet", greet>()};
 
 static constexpr const char* kScript = R"(
 class Host {
@@ -22,23 +22,23 @@ class Script {
   static double(n) { n * 2 }
 }
 
-System.print(Host.greet("Wren"))
+System.print(Host.greet("Goldcrest"))
 )";
 
-static void report(const wren::Error& error)
+static void report(const goldcrest::Error& error)
 {
   const std::string module(error.module);
   const std::string message(error.message);
   switch (error.type)
   {
-    case wren::ErrorType::Compile:
+    case goldcrest::ErrorType::Compile:
       printf("[%s line %d] [Error] %s\n", module.c_str(), error.line,
              message.c_str());
       break;
-    case wren::ErrorType::Runtime:
+    case goldcrest::ErrorType::Runtime:
       printf("[Runtime Error] %s\n", message.c_str());
       break;
-    case wren::ErrorType::StackTrace:
+    case goldcrest::ErrorType::StackTrace:
       printf("[%s line %d] in %s\n", module.c_str(), error.line,
              message.c_str());
       break;
@@ -47,7 +47,7 @@ static void report(const wren::Error& error)
 
 int main()
 {
-  wren::Options options;
+  goldcrest::Options options;
   options.write = [](std::string_view text)
   {
     fwrite(text.data(), 1, text.size(), stdout);
@@ -55,10 +55,10 @@ int main()
   options.error = report;
   options.bind("main", "Host", kHost);
 
-  wren::Vm vm(options);
+  goldcrest::Vm vm(options);
   if (!vm.interpret("main", kScript)) return 1;
 
-  const wren::Handle script = vm.variable("main", "Script");
+  const goldcrest::Handle script = vm.variable("main", "Script");
   if (!vm.call(script, vm.method("double(_)"), 21)) return 1;
   printf("%g\n", vm.answer<double>().value_or(0.0));
   return 0;

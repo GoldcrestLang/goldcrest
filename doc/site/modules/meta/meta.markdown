@@ -1,6 +1,7 @@
 ^title Meta Class
 
-This class contains static methods to list a module's top-level variables and to compile Wren expressions and source code into closures (i.e. [functions](functions.html)) at runtime.
+This class contains static methods to list a module's top-level variables and to compile
+Goldcrest expressions and source code into closures (i.e. [functions](functions.html)) at runtime.
 
 It must be imported from the [meta](meta.html) module:
 
@@ -17,14 +18,14 @@ Returns a list of all module level variables defined or visible in `module`.
 This includes any variables explicitly imported from other modules or implicitly imported from the built-in modules. For example if we create this module:
 
 <pre class="snippet">
-/* module.wren */
+/* module.crest */
 var M = 1
 </pre>
 
 and then import it into this module:
 
 <pre class="snippet">
-/* get_mod_vars.wren */
+/* get_mod_vars.crest */
 import "meta" for Meta
 import "./module" for M
 
@@ -53,7 +54,8 @@ It is a runtime error if `module` is not a string or cannot be found.
 
 ### **eval**(source)
 
-Compiles Wren source code into a closure and then executes the closure automatically.
+Compiles Goldcrest source code into a closure and then executes the closure
+automatically.
 
 It is a runtime error if `source` is not a string.
 
@@ -75,7 +77,8 @@ Meta.eval(source)  //> 6
 
 ### **compileExpression**(expression)
 
-Compiles a Wren expression into a closure and then returns the closure. It does not execute it.
+Compiles a Goldcrest expression into a closure and then returns the closure. It does not
+execute it.
 
 The closure returns the value of the expression.
 
@@ -97,7 +100,8 @@ System.print(closure.call()) //> 20
 
 ### **compile**(source)
 
-Compiles Wren source code into a closure and then returns the closure. It does not execute it.
+Compiles Goldcrest source code into a closure and then returns the closure. It does not
+execute it.
 
 It is a runtime error if `source` is not a string.
 

@@ -26,9 +26,9 @@ and values.
 value. 
 
 Keys have a few limitations. They must be one of the immutable built-in
-[value types][] in Wren. That means a number, string, range, bool, or `null`.
-You can also use a [class object][] as a key (not an instance of that class, 
-the actual class itself).
+[value types][] in Goldcrest. That means a number, string, range, bool, or
+`null`. You can also use a [class object][] as a key (not an instance of that
+class, the actual class itself).
 
 [value types]: values.html
 [class object]: classes.html
@@ -36,7 +36,7 @@ the actual class itself).
 The reason for this limitation&mdash;and the reason maps are called "*hash*
 tables" in other languages&mdash;is that each key is used to generate a numeric
 *hash code*. This lets a map locate the value associated with a key in constant
-time, even in very large maps. Since Wren only knows how to hash certain
+time, even in very large maps. Since Goldcrest only knows how to hash certain
 built-in types, only those can be used as keys.
 
 ## Adding entries

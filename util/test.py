@@ -15,7 +15,7 @@ import platform
 
 parser = ArgumentParser()
 parser.add_argument('--suffix', default='')
-parser.add_argument('--app', help='the wren_test to run, instead of the one in bin/')
+parser.add_argument('--app', help='the goldcrest_test to run, instead of the one in bin/')
 parser.add_argument('--timeout', type=float, default=5, help='seconds a test may take')
 parser.add_argument('suite', nargs='?')
 
@@ -24,20 +24,20 @@ args = parser.parse_args(sys.argv[1:])
 config = args.suffix.lstrip('_d')
 is_debug = args.suffix.startswith('_d')
 
-WREN_DIR = dirname(dirname(realpath(__file__)))
-WREN_APP = abspath(args.app) if args.app else join(WREN_DIR, 'bin', 'wren_test' + args.suffix)
+GOLDCREST_DIR = dirname(dirname(realpath(__file__)))
+GOLDCREST_APP = abspath(args.app) if args.app else join(GOLDCREST_DIR, 'bin', 'goldcrest_test' + args.suffix)
 
-WREN_APP_WITH_EXT = WREN_APP
-if platform.system() == "Windows" and not WREN_APP.endswith(".exe"):
-  WREN_APP_WITH_EXT += ".exe"
+GOLDCREST_APP_WITH_EXT = GOLDCREST_APP
+if platform.system() == "Windows" and not GOLDCREST_APP.endswith(".exe"):
+  GOLDCREST_APP_WITH_EXT += ".exe"
 
-if not isfile(WREN_APP_WITH_EXT):
-  print("The binary file 'wren_test' was not found, expected it to be at " + WREN_APP)
-  print("In order to run the tests, you need to build Wren first!")
+if not isfile(GOLDCREST_APP_WITH_EXT):
+  print("The binary file 'goldcrest_test' was not found, expected it to be at " + GOLDCREST_APP)
+  print("In order to run the tests, you need to build Goldcrest first!")
   sys.exit(1)
 
-# print("Wren Test Directory - " + WREN_DIR)
-# print("Wren Test App - " + WREN_APP)
+# print("Goldcrest Test Directory - " + GOLDCREST_DIR)
+# print("Goldcrest Test App - " + GOLDCREST_APP)
 
 EXPECT_PATTERN = re.compile(r'// expect: ?(.*)')
 EXPECT_ERROR_PATTERN = re.compile(r'// expect error(?! line)')
@@ -100,7 +100,8 @@ class Test:
         if match:
           self.compile_errors.add(line_num)
 
-          # If we expect a compile error, it should exit with WREN_EX_DATAERR.
+          # If we expect a compile error, it should exit with
+          # GOLDCREST_EX_DATAERR.
           self.exit_code = 65
           expectations += 1
 
@@ -108,7 +109,8 @@ class Test:
         if match:
           self.compile_errors.add(int(match.group(1)))
 
-          # If we expect a compile error, it should exit with WREN_EX_DATAERR.
+          # If we expect a compile error, it should exit with
+          # GOLDCREST_EX_DATAERR.
           self.exit_code = 65
           expectations += 1
 
@@ -116,7 +118,8 @@ class Test:
         if match:
           self.runtime_error_line = line_num
           self.runtime_error_message = match.group(2)
-          # If the runtime error isn't handled, it should exit with WREN_EX_SOFTWARE.
+          # If the runtime error isn't handled, it should exit with
+          # GOLDCREST_EX_SOFTWARE.
           if match.group(1) != "handled ":
             self.exit_code = 70
           expectations += 1
@@ -148,7 +151,7 @@ class Test:
 
 
   def run(self, app, type):
-    # Invoke wren and run the test.
+    # Invoke goldcrest and run the test.
     test_arg = self.path
     proc = Popen([app, test_arg], stdin=PIPE, stdout=PIPE, stderr=PIPE)
 
@@ -347,23 +350,23 @@ def run_script(app, path, type):
   global failed
   global num_skipped
 
-  if (splitext(path)[1] != '.wren'):
+  if (splitext(path)[1] != '.crest'):
     return
 
   # Check if we are just running a subset of the tests.
   if args.suite:
-    this_test = relpath(path, join(WREN_DIR, 'test'))
+    this_test = relpath(path, join(GOLDCREST_DIR, 'test'))
     if not this_test.startswith(args.suite):
       return
 
   # Update the status line.
   print_line('({}) Passed: {} Failed: {} Skipped: {} '.format(
-      relpath(app, WREN_DIR), green(passed), red(failed), yellow(num_skipped)))
+      relpath(app, GOLDCREST_DIR), green(passed), red(failed), yellow(num_skipped)))
 
   # Make a nice short path relative to the working directory.
 
-  # Normalize it to use "/" since, among other things, wren expects its argument
-  # to use that.
+  # Normalize it to use "/" since, among other things, goldcrest expects its
+  # argument to use that.
   path = relpath(path).replace("\\", "/")
 
   # Read the test and parse out the expectations.
@@ -388,11 +391,11 @@ def run_script(app, path, type):
 
 
 def run_test(path, example=False):
-  run_script(WREN_APP, path, "test")
+  run_script(GOLDCREST_APP, path, "test")
 
 
 def run_api_test(path):
-  run_script(WREN_APP, path, "api test")
+  run_script(GOLDCREST_APP, path, "api test")
 
 
 def run_example(path):
@@ -403,12 +406,12 @@ def run_example(path):
   # This one is annoyingly slow.
   if "skynet" in path: return
 
-  run_script(WREN_APP, path, "example")
+  run_script(GOLDCREST_APP, path, "example")
 
 
-walk(join(WREN_DIR, 'test'), run_test, ignored=['api', 'benchmark'])
-walk(join(WREN_DIR, 'test', 'api'), run_api_test)
-walk(join(WREN_DIR, 'example'), run_example)
+walk(join(GOLDCREST_DIR, 'test'), run_test, ignored=['api', 'benchmark'])
+walk(join(GOLDCREST_DIR, 'test', 'api'), run_api_test)
+walk(join(GOLDCREST_DIR, 'example'), run_example)
 
 print_line()
 if failed == 0:

@@ -1,3 +1,3 @@
-#include "wren.hpp"
+#include "goldcrest.hpp"
 
-wren::ForeignMethod newVMBindMethod(std::string_view signature);
+goldcrest::ForeignMethod newVMBindMethod(std::string_view signature);

@@ -3,21 +3,21 @@
 
 #include "call.h"
 
-int callRunTests(wren::Vm& vm)
+int callRunTests(goldcrest::Vm& vm)
 {
-  const wren::Handle callClass = vm.variable("./test/api/call", "Call");
+  const goldcrest::Handle callClass = vm.variable("./test/api/call", "Call");
 
-  const wren::Handle noParams = vm.method("noParams");
-  const wren::Handle zero = vm.method("zero()");
-  const wren::Handle one = vm.method("one(_)");
-  const wren::Handle two = vm.method("two(_,_)");
-  const wren::Handle unary = vm.method("-");
-  const wren::Handle binary = vm.method("-(_)");
-  const wren::Handle subscript = vm.method("[_,_]");
-  const wren::Handle subscriptSet = vm.method("[_,_]=(_)");
+  const goldcrest::Handle noParams = vm.method("noParams");
+  const goldcrest::Handle zero = vm.method("zero()");
+  const goldcrest::Handle one = vm.method("one(_)");
+  const goldcrest::Handle two = vm.method("two(_,_)");
+  const goldcrest::Handle unary = vm.method("-");
+  const goldcrest::Handle binary = vm.method("-(_)");
+  const goldcrest::Handle subscript = vm.method("[_,_]");
+  const goldcrest::Handle subscriptSet = vm.method("[_,_]=(_)");
 
   bool ok = true;
-  const auto run = [&](const wren::Handle& method, const auto&... args)
+  const auto run = [&](const goldcrest::Handle& method, const auto&... args)
   {
     ok = vm.call(callClass, method, args...) && ok;
   };
@@ -35,10 +35,10 @@ int callRunTests(wren::Vm& vm)
   run(subscriptSet, 1.0, 2.0, 3.0);
 
   // Returning a value.
-  const wren::Handle getValue = vm.method("getValue()");
+  const goldcrest::Handle getValue = vm.method("getValue()");
   run(getValue);
   printf("slots after call: %d\n", vm.slotCount());
-  const wren::Handle value = vm.get<wren::Handle>(0);
+  const goldcrest::Handle value = vm.get<goldcrest::Handle>(0);
 
   // Different argument types.
   run(two, true, false);

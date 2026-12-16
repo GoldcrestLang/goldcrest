@@ -3,25 +3,25 @@
 
 #include "new_vm.h"
 
-static void nullConfig(wren::Vm& vm)
+static void nullConfig(goldcrest::Vm& vm)
 {
-  wren::Vm otherVM;
+  goldcrest::Vm otherVM;
 
   // We should be able to execute code.
-  const wren::Result result = otherVM.interpret("main", "1 + 2");
+  const goldcrest::Result result = otherVM.interpret("main", "1 + 2");
   vm.set(0, result.has_value());
 
 }
 
-static void multipleInterpretCalls(wren::Vm& vm)
+static void multipleInterpretCalls(goldcrest::Vm& vm)
 {
-  wren::Vm otherVM;
-  wren::Result result;
+  goldcrest::Vm otherVM;
+  goldcrest::Result result;
 
   bool correct = true;
 
-  // Handles should be valid across calls into Wren code.
-  const wren::Handle absMethod = otherVM.method("abs");
+  // Handles should be valid across calls into Goldcrest code.
+  const goldcrest::Handle absMethod = otherVM.method("abs");
 
   result = otherVM.interpret("main", "import \"random\" for Random");
   correct = correct && result.has_value();
@@ -50,34 +50,35 @@ static void multipleInterpretCalls(wren::Vm& vm)
 static int interrupts = 0;
 static std::string lastError;
 
-static std::optional<std::string> interruptThird(wren::Clock::duration running)
+static std::optional<std::string> interruptThird(
+    goldcrest::Clock::duration running)
 {
   if (++interrupts % 3 != 0) return std::nullopt;
   return "Interrupted.";
 }
 
-static void saveError(const wren::Error& error)
+static void saveError(const goldcrest::Error& error)
 {
-  if (error.type == wren::ErrorType::Runtime) lastError = error.message;
+  if (error.type == goldcrest::ErrorType::Runtime) lastError = error.message;
 }
 
 // Runs [source], which never ends by itself, and checks that the host stops it.
-static bool isInterrupted(wren::Vm& vm, const char* source)
+static bool isInterrupted(goldcrest::Vm& vm, const char* source)
 {
   lastError.clear();
   return vm.interpret("main", source) ==
-             std::unexpected(wren::Failure::Runtime) &&
+             std::unexpected(goldcrest::Failure::Runtime) &&
          lastError == "Interrupted.";
 }
 
-static void interrupt(wren::Vm& vm)
+static void interrupt(goldcrest::Vm& vm)
 {
-  wren::Options options;
+  goldcrest::Options options;
   bool correct = !options.interrupt;
 
   options.interrupt = interruptThird;
   options.error = saveError;
-  wren::Vm otherVM(options);
+  goldcrest::Vm otherVM(options);
 
   correct = correct && isInterrupted(otherVM, "while (true) {}");
   correct = correct && isInterrupted(otherVM, "Fiber.new {\n while (true) {}\n }.call()");
@@ -108,7 +109,7 @@ static void interrupt(wren::Vm& vm)
   vm.set(0, correct);
 }
 
-wren::ForeignMethod newVMBindMethod(std::string_view signature)
+goldcrest::ForeignMethod newVMBindMethod(std::string_view signature)
 {
   if (signature == "static VM.nullConfig()") return nullConfig;
   if (signature == "static VM.multipleInterpretCalls()") return multipleInterpretCalls;

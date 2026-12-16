@@ -3,12 +3,12 @@
 
 #include "slots.h"
 
-static void noSet(wren::Vm& vm)
+static void noSet(goldcrest::Vm& vm)
 {
   // Do nothing.
 }
 
-static void getSlots(wren::Vm& vm)
+static void getSlots(goldcrest::Vm& vm)
 {
   bool result = true;
   if (vm.get<bool>(1) != true) result = false;
@@ -18,7 +18,7 @@ static void getSlots(wren::Vm& vm)
   if (vm.get<double>(3) != 1.5) result = false;
   if (vm.get<std::string_view>(4) != "str") result = false;
 
-  const wren::Handle handle = vm.get<wren::Handle>(5);
+  const goldcrest::Handle handle = vm.get<goldcrest::Handle>(5);
 
   if (result)
   {
@@ -32,9 +32,9 @@ static void getSlots(wren::Vm& vm)
   }
 }
 
-static void setSlots(wren::Vm& vm)
+static void setSlots(goldcrest::Vm& vm)
 {
-  const wren::Handle handle = vm.get<wren::Handle>(1);
+  const goldcrest::Handle handle = vm.get<goldcrest::Handle>(1);
 
   vm.set(1, true);
   vm.set(2, std::string_view("by\0te", 5));
@@ -52,7 +52,7 @@ static void setSlots(wren::Vm& vm)
   if (vm.get<double>(3) != 1.5) result = false;
   if (vm.get<std::string_view>(4) != "str") result = false;
 
-  if (vm.type(5) != wren::Type::Null) result = false;
+  if (vm.type(5) != goldcrest::Type::Null) result = false;
 
   if (result)
   {
@@ -66,22 +66,22 @@ static void setSlots(wren::Vm& vm)
   }
 }
 
-static void slotTypes(wren::Vm& vm)
+static void slotTypes(goldcrest::Vm& vm)
 {
   bool result =
-      vm.type(1) == wren::Type::Bool &&
-      vm.type(2) == wren::Type::Foreign &&
-      vm.type(3) == wren::Type::List &&
-      vm.type(4) == wren::Type::Map &&
-      vm.type(5) == wren::Type::Null &&
-      vm.type(6) == wren::Type::Num &&
-      vm.type(7) == wren::Type::String &&
-      vm.type(8) == wren::Type::Unknown;
+      vm.type(1) == goldcrest::Type::Bool &&
+      vm.type(2) == goldcrest::Type::Foreign &&
+      vm.type(3) == goldcrest::Type::List &&
+      vm.type(4) == goldcrest::Type::Map &&
+      vm.type(5) == goldcrest::Type::Null &&
+      vm.type(6) == goldcrest::Type::Num &&
+      vm.type(7) == goldcrest::Type::String &&
+      vm.type(8) == goldcrest::Type::Unknown;
 
   vm.set(0, result);
 }
 
-static void ensure(wren::Vm& vm)
+static void ensure(goldcrest::Vm& vm)
 {
   int before = vm.slotCount();
 
@@ -107,11 +107,11 @@ static void ensure(wren::Vm& vm)
   vm.set(0, result);
 }
 
-static void ensureOutsideForeign(wren::Vm& vm)
+static void ensureOutsideForeign(goldcrest::Vm& vm)
 {
   // To test the behavior outside of a foreign method (which we're currently
   // in), create a new separate VM.
-  wren::Vm otherVM;
+  goldcrest::Vm otherVM;
 
   int before = otherVM.slotCount();
 
@@ -137,34 +137,34 @@ static void ensureOutsideForeign(wren::Vm& vm)
   vm.set(0, result);
 }
 
-static void foreignClassAllocate(wren::Vm& vm)
+static void foreignClassAllocate(goldcrest::Vm& vm)
 {
   vm.setNewForeign(0, 0, 4);
 }
 
-static void getListCount(wren::Vm& vm)
+static void getListCount(goldcrest::Vm& vm)
 {
   vm.set(0, vm.listCount(1));
 }
 
-static void getListElement(wren::Vm& vm)
+static void getListElement(goldcrest::Vm& vm)
 {
   int index = (int)vm.get<double>(2);
   vm.getListElement(1, index, 0);
 }
 
-static void getMapValue(wren::Vm& vm)
+static void getMapValue(goldcrest::Vm& vm)
 {
   vm.getMapValue(1, 2, 0);
 }
 
-static void roomyAllocate(wren::Vm& vm)
+static void roomyAllocate(goldcrest::Vm& vm)
 {
   vm.ensureSlots(20);
   vm.setNewForeign(0, 0, 4);
 }
 
-wren::ForeignMethod slotsBindMethod(std::string_view signature)
+goldcrest::ForeignMethod slotsBindMethod(std::string_view signature)
 {
   if (signature == "static Slots.noSet") return noSet;
   if (signature == "static Slots.getSlots(_,_,_,_,_)") return getSlots;
@@ -179,7 +179,7 @@ wren::ForeignMethod slotsBindMethod(std::string_view signature)
   return nullptr;
 }
 
-wren::ForeignClass slotsBindClass(std::string_view className)
+goldcrest::ForeignClass slotsBindClass(std::string_view className)
 {
   return {.allocate = className == "Roomy" ? roomyAllocate
                                            : foreignClassAllocate};

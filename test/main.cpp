@@ -5,13 +5,13 @@
 #include <cstring>
 
 //This is a simple test runner that serves one purpose:
-//To run the language level tests and benchmarks for Wren.
+//To run the language level tests and benchmarks for Goldcrest.
 //It is not a general purpose vm or REPL.
 //See wren-cli if you're looking for that.
 
-static wren::Options optionsFor(bool isAPITest)
+static goldcrest::Options optionsFor(bool isAPITest)
 {
-  wren::Options options;
+  goldcrest::Options options;
   options.resolve = resolveModule;
   options.load = readModule;
   options.write = writeText;
@@ -35,8 +35,8 @@ int main(int argc, const char* argv[]) {
   const char* testName = argv[1];
   bool isAPITest = isModuleAnAPITest(testName);
 
-  wren::Vm vm(optionsFor(isAPITest));
-  const wren::Result result = runFile(vm, testName);
+  goldcrest::Vm vm(optionsFor(isAPITest));
+  const goldcrest::Result result = runFile(vm, testName);
 
   int exitCode = 0;
   if(isAPITest) {
@@ -44,8 +44,8 @@ int main(int argc, const char* argv[]) {
   }
 
   if (!result) {
-    return result.error() == wren::Failure::Compile ? WREN_EX_DATAERR
-                                                    : WREN_EX_SOFTWARE;
+    return result.error() == goldcrest::Failure::Compile ? GOLDCREST_EX_DATAERR
+                                                    : GOLDCREST_EX_SOFTWARE;
   }
   return exitCode;
 }

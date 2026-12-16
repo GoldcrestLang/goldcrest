@@ -3,7 +3,7 @@
 
 #include "benchmark.h"
 
-static void arguments(wren::Vm& vm)
+static void arguments(goldcrest::Vm& vm)
 {
   double result = 0;
 
@@ -20,13 +20,13 @@ const char* testScript =
 "  static method(a, b, c, d) { a + b + c + d }\n"
 "}\n";
 
-static void call(wren::Vm& vm)
+static void call(goldcrest::Vm& vm)
 {
   int iterations = (int)vm.get<double>(1);
 
   // Since the VM is not re-entrant, we can't call from within this foreign
   // method. Instead, make a new VM to run the call test in.
-  wren::Vm otherVM;
+  goldcrest::Vm otherVM;
 
   if (!otherVM.interpret("main", testScript))
   {
@@ -34,8 +34,8 @@ static void call(wren::Vm& vm)
     return;
   }
 
-  const wren::Handle method = otherVM.method("method(_,_,_,_)");
-  const wren::Handle testClass = otherVM.variable("main", "Test");
+  const goldcrest::Handle method = otherVM.method("method(_,_,_,_)");
+  const goldcrest::Handle testClass = otherVM.variable("main", "Test");
 
   double startTime = (double)clock() / CLOCKS_PER_SEC;
 
@@ -67,7 +67,7 @@ static void call(wren::Vm& vm)
   }
 }
 
-wren::ForeignMethod benchmarkBindMethod(std::string_view signature)
+goldcrest::ForeignMethod benchmarkBindMethod(std::string_view signature)
 {
   if (signature == "static Benchmark.arguments(_,_,_,_)") return arguments;
   if (signature == "static Benchmark.call(_)") return call;

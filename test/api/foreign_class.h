@@ -1,4 +1,4 @@
-#include "wren.hpp"
+#include "goldcrest.hpp"
 
-wren::ForeignMethod foreignClassBindMethod(std::string_view signature);
-wren::ForeignClass foreignClassBindClass(std::string_view className);
+goldcrest::ForeignMethod foreignClassBindMethod(std::string_view signature);
+goldcrest::ForeignClass foreignClassBindClass(std::string_view className);

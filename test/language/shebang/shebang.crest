@@ -1,0 +1,2 @@
+#!/bin/goldcrest
+System.print("ok") // expect: ok

@@ -8,21 +8,21 @@ into two problems:
 
 2. You want to reuse pieces of them across different programs.
 
-To address those, Wren has a simple module system. A file containing Wren code
-defines a *module*. A module can use the code defined in another module by
+To address those, Goldcrest has a simple module system. A file containing Goldcrest
+code defines a *module*. A module can use the code defined in another module by
 *importing* it. You can break big programs into smaller modules that you
 import, and you can reuse code by having multiple programs share the use of a
 single module.
 
-Wren does not have a single global scope. Instead, each module has its own
+Goldcrest does not have a single global scope. Instead, each module has its own
 top-level scope independent of all other modules. This means, for example, that
 two modules can define a top-level variable with the same name without causing
 a name collision. Each module is, well, modular.
 
 ## Importing, briefly
 
-When you run Wren and give it a file name to execute, the contents of that file
-define the "main" module that execution starts at. To load and execute other
+When you run Goldcrest and give it a file name to execute, the contents of that
+file define the "main" module that execution starts at. To load and execute other
 modules, you use an import statement:
 
 <pre class="snippet">
@@ -77,16 +77,16 @@ for it. The import specifies a *name*&mdash;some arbitrary string that is used
 to uniquely identify the module. The embedding application controls how that
 string is used to locate a blob of source code.
 
-When the host application creates a new Wren VM, it provides a module loader
-function:
+When the host application creates a new Goldcrest VM, it provides a module
+loader function:
 
 <pre class="snippet" data-lang="cpp">
-wren::Options options;
+goldcrest::Options options;
 options.load = loadModule;
 
 // Other options...
 
-wren::Vm vm(options);
+goldcrest::Vm vm(options);
 </pre>
 
 That function has this signature:
@@ -97,18 +97,19 @@ std::optional&lt;std::string> loadModule(std::string_view name);
 
 Whenever a module is imported, the VM calls this and passes it the name of the
 module. The embedder is expected to return the source code contents of the
-module. When you embed Wren in your app, you can handle this however you want:
-reach out to the file system, look inside resources bundled into your app,
+module. When you embed Goldcrest in your app, you can handle this however you
+want: reach out to the file system, look inside resources bundled into your app,
 whatever.
 
 You can return `std::nullopt` from this function to indicate that a module
-couldn't be found. When you do this, Wren will report it as a runtime error.
+couldn't be found. When you do this, Goldcrest will report it as a runtime
+error.
 
 ### The command-line loader
 
-The [Wren CLI command-line tool](getting-started.html#using-the-wren-cli) has a very simple
-lookup process. It appends the module name and ".wren" to the directory where
-the main module was loaded and looks for that file. So, let's say you run:
+The [command-line tool of Wren](cli) has a very simple lookup process. It appends
+the module name and ".wren" to the directory where the main module was loaded and
+looks for that file. So, let's say you run:
 
     $ wren code/my_program.wren
 
@@ -153,7 +154,7 @@ These are simply variables declared outside of any
 [method](classes.html#methods) or [function](functions.html).
 
 These are visible to anything inside the module, but they can also be
-*exported* and used by other modules. When Wren executes an import like:
+*exported* and used by other modules. When Goldcrest executes an import like:
 
 <pre class="snippet">
 import "beverages" for Coffee, Tea
@@ -181,17 +182,17 @@ a *tree* of modules if there are no *shared imports*. But consider a program
 like:
 
 <pre class="snippet">
-// main.wren
+// main.crest
 import "a"
 import "b"
 
-// a.wren
+// a.crest
 import "shared"
 
-// b.wren
+// b.crest
 import "shared"
 
-// shared.wren
+// shared.crest
 System.print("Shared!")
 </pre>
 
@@ -200,9 +201,9 @@ state, we only want a single copy of that in memory. To handle this, a module's
 code is only executed the *first* time it is loaded. After that, importing the
 module again just looks up the previously loaded module.
 
-Internally, Wren maintains a map of every module it has previously loaded. When
-a module is imported, Wren looks for it in that map first before it calls out
-to the embedder for its source.
+Internally, Goldcrest maintains a map of every module it has previously loaded.
+When a module is imported, Goldcrest looks for it in that map first before it
+calls out to the embedder for its source.
 
 In other words, in that list of steps above, there's an implicit zeroth step:
 "See if we already loaded the module and reuse it if we did". That means the
@@ -227,15 +228,15 @@ it will be found in the registry and the cycle is short-circuited.
 For example:
 
 <pre class="snippet">
-// main.wren
+// main.crest
 import "a"
 
-// a.wren
+// a.crest
 System.print("start a")
 import "b"
 System.print("end a")
 
-// b.wren
+// b.crest
 System.print("start b")
 import "a"
 System.print("end b")
@@ -251,60 +252,60 @@ This program runs successfully and prints:
 Where you have to be careful is binding variables. Consider:
 
 <pre class="snippet">
-// main.wren
+// main.crest
 import "a"
 
-// a.wren
+// a.crest
 import "b" for B
 var A = "a variable"
 
-// b.wren
+// b.crest
 import "a" for A
 var B = "b variable"
 </pre>
 
-The import of "a" in b.wren will fail here. If you trace the execution, you
+The import of "a" in b.crest will fail here. If you trace the execution, you
 get:
 
-1. Execute `import "a"` in "main.wren". That suspends "main.wren".
-2. Execute `import "b"` in "a.wren". That suspends "a.wren".
-3. Execute `import "a"` in "b.wren". Since "a" is already in the module map,
+1. Execute `import "a"` in "main.crest". That suspends "main.crest".
+2. Execute `import "b"` in "a.crest". That suspends "a.crest".
+3. Execute `import "a"` in "b.crest". Since "a" is already in the module map,
    this does *not* suspend it.
 
 Instead, we look for a variable named `A` in that module. But it hasn't been
-defined yet since "a.wren" is still sitting on the `import "b" for B` line
+defined yet since "a.crest" is still sitting on the `import "b" for B` line
 before the declaration. To get this to work, you would need to move the
 variable declaration above the import:
 
 <pre class="snippet">
-// main.wren
+// main.crest
 import "a"
 
-// a.wren
+// a.crest
 var A = "a variable"
 import "b" for B
 
-// b.wren
+// b.crest
 import "a" for A
 var B = "b variable"
 </pre>
 
 Now when we run it, we get:
 
-1. Execute `import "a"` in "main.wren". That suspends "main.wren".
-2. Define `A` in "a.wren".
-2. Execute `import "b"` in "a.wren". That suspends "a.wren".
-3. Execute `import "a"` in "b.wren". Since "a" is already in the module map,
+1. Execute `import "a"` in "main.crest". That suspends "main.crest".
+2. Define `A` in "a.crest".
+2. Execute `import "b"` in "a.crest". That suspends "a.crest".
+3. Execute `import "a"` in "b.crest". Since "a" is already in the module map,
    this does *not* suspend it. It looks up `A`, which has already been defined,
    and binds it.
-4. Define `B` in "b.wren".
-5. Complete "b.wren".
-6. Look up `B` in "b.wren" and bind it in "a.wren".
-7. Resume "a.wren".
+4. Define `B` in "b.crest".
+5. Complete "b.crest".
+6. Look up `B` in "b.crest" and bind it in "a.crest".
+7. Resume "a.crest".
 
 This sounds super hairy, but that's because cyclic dependencies are hairy in
-general. The key point here is that Wren *can* handle them in the rare cases
-where you need them.
+general. The key point here is that Goldcrest *can* handle them in the rare
+cases where you need them.
 
 ## Exiting a module early
 

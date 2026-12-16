@@ -2,7 +2,7 @@
 """Runs the fuzzer of test/fuzz with AFL++ on all cores, starting from the test
 suite.
 
-    python3 util/fuzz.py build/fuzz/wren_fuzz [--minutes 10] [--out build/fuzz/out]
+    python3 util/fuzz.py build/fuzz/goldcrest_fuzz [--minutes 10] [--out build/fuzz/out]
 
 With --cmplog, the same fuzzer built with AFL_LLVM_CMPLOG=1, some of the cores look
 at what the VM compares its input to.
@@ -46,7 +46,7 @@ ENVIRONMENT = {
 def copy_seeds(folder):
   shutil.rmtree(folder, ignore_errors=True)
   folder.mkdir(parents=True)
-  for test in (ROOT / "test").rglob("*.wren"):
+  for test in (ROOT / "test").rglob("*.crest"):
     name = test.relative_to(ROOT / "test")
     if name.parts[0] in SKIPPED or test.stat().st_size > MAX_LENGTH:
       continue
@@ -57,7 +57,7 @@ def start(index, args, fuzzer, out, seeds):
   name = "main" if index == 0 else f"job{index}"
   command = [
       "afl-fuzz", "-M" if index == 0 else "-S", name,
-      "-i", seeds, "-o", out / "jobs", "-x", ROOT / "test" / "fuzz" / "wren.dict",
+      "-i", seeds, "-o", out / "jobs", "-x", ROOT / "test" / "fuzz" / "goldcrest.dict",
       "-V", str(int(args.minutes * 60)), "-t", "2000", "-G", str(MAX_LENGTH),
       "-p", SCHEDULES[index % len(SCHEDULES)],
       # Put parts of other scripts in, and do not go through each byte: there are

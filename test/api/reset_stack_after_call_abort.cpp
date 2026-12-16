@@ -1,15 +1,15 @@
 #include <cstdio>
 #include <cstring>
 
-#include "wren.hpp"
+#include "goldcrest.hpp"
 
-int resetStackAfterCallAbortRunTests(wren::Vm& vm)
+int resetStackAfterCallAbortRunTests(goldcrest::Vm& vm)
 {
-  const wren::Handle testClass =
+  const goldcrest::Handle testClass =
       vm.variable("./test/api/reset_stack_after_call_abort", "Test");
 
-  const wren::Handle abortFiber = vm.method("abortFiber()");
-  const wren::Handle afterAbort = vm.method("afterAbort(_,_)");
+  const goldcrest::Handle abortFiber = vm.method("abortFiber()");
+  const goldcrest::Handle afterAbort = vm.method("afterAbort(_,_)");
 
   if (vm.call(testClass, abortFiber)) printf("Missing runtime error.\n");
 

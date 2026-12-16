@@ -1,5 +1,5 @@
-#include "wren.hpp"
+#include "goldcrest.hpp"
 
-wren::ForeignClass resetStackAfterForeignConstructBindClass(
+goldcrest::ForeignClass resetStackAfterForeignConstructBindClass(
     std::string_view className);
-int resetStackAfterForeignConstructRunTests(wren::Vm& vm);
+int resetStackAfterForeignConstructRunTests(goldcrest::Vm& vm);

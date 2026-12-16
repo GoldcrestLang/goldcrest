@@ -5,27 +5,27 @@
 
 static int finalized = 0;
 
-static void apiFinalized(wren::Vm& vm)
+static void apiFinalized(goldcrest::Vm& vm)
 {
   vm.set(0, finalized);
 }
 
-static void counterAllocate(wren::Vm& vm)
+static void counterAllocate(goldcrest::Vm& vm)
 {
   vm.emplace<double>(0, 0) = 0;
 }
 
-static void counterIncrement(wren::Vm& vm)
+static void counterIncrement(goldcrest::Vm& vm)
 {
   vm.foreign<double>(0) += vm.get<double>(1);
 }
 
-static void counterValue(wren::Vm& vm)
+static void counterValue(goldcrest::Vm& vm)
 {
   vm.set(0, vm.foreign<double>(0));
 }
 
-static void pointAllocate(wren::Vm& vm)
+static void pointAllocate(goldcrest::Vm& vm)
 {
   double* coordinates = static_cast<double*>(
       vm.setNewForeign(0, 0, sizeof(double[3])));
@@ -46,7 +46,7 @@ static void pointAllocate(wren::Vm& vm)
   }
 }
 
-static void pointTranslate(wren::Vm& vm)
+static void pointTranslate(goldcrest::Vm& vm)
 {
   double* coordinates = &vm.foreign<double>(0);
   coordinates[0] += vm.get<double>(1);
@@ -54,7 +54,7 @@ static void pointTranslate(wren::Vm& vm)
   coordinates[2] += vm.get<double>(3);
 }
 
-static void pointToString(wren::Vm& vm)
+static void pointToString(goldcrest::Vm& vm)
 {
   double* coordinates = &vm.foreign<double>(0);
   char result[100];
@@ -63,7 +63,7 @@ static void pointToString(wren::Vm& vm)
   vm.set(0, result);
 }
 
-static void resourceAllocate(wren::Vm& vm)
+static void resourceAllocate(goldcrest::Vm& vm)
 {
   vm.emplace<int>(0, 0) = 123;
 }
@@ -77,12 +77,12 @@ static void resourceFinalize(void* data)
   finalized++;
 }
 
-static void badClassAllocate(wren::Vm& vm)
+static void badClassAllocate(goldcrest::Vm& vm)
 {
   vm.abortFiber("Something went wrong");
 }
 
-wren::ForeignMethod foreignClassBindMethod(std::string_view signature)
+goldcrest::ForeignMethod foreignClassBindMethod(std::string_view signature)
 {
   if (signature == "static ForeignClass.finalized") return apiFinalized;
   if (signature == "Counter.increment(_)") return counterIncrement;
@@ -93,7 +93,7 @@ wren::ForeignMethod foreignClassBindMethod(std::string_view signature)
   return nullptr;
 }
 
-wren::ForeignClass foreignClassBindClass(std::string_view className)
+goldcrest::ForeignClass foreignClassBindClass(std::string_view className)
 {
   if (className == "Counter") return {.allocate = counterAllocate};
   if (className == "Point") return {.allocate = pointAllocate};

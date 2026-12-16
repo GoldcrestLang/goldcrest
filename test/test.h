@@ -1,30 +1,30 @@
 #pragma once
-#ifndef WREN_TEST_H
-#define WREN_TEST_H
+#ifndef GOLDCREST_TEST_H
+#define GOLDCREST_TEST_H
 
 #include <cstdio>
 #include <cstring>
 #include <optional>
 #include <string>
 #include <string_view>
-#include "wren.hpp"
+#include "goldcrest.hpp"
 
-// Exit codes used by the wren binaries, following the BSD standard
+// Exit codes used by the goldcrest binaries, following the BSD standard
 //
 // The interpreter was used with an incorrect number of arguments
-#define WREN_EX_USAGE 64
+#define GOLDCREST_EX_USAGE 64
 
 // Compilation error
-#define WREN_EX_DATAERR 65
+#define GOLDCREST_EX_DATAERR 65
 
 // Runtime error
-#define WREN_EX_SOFTWARE 70
+#define GOLDCREST_EX_SOFTWARE 70
 
 // Cannot open input file
-#define WREN_EX_NOINPUT 66
+#define GOLDCREST_EX_NOINPUT 66
 
 // I/O Error
-#define WREN_EX_IOERR 74
+#define GOLDCREST_EX_IOERR 74
 
 // The maximum number of components in a path. We can't normalize a path that
 // contains more than this number of parts. The number here assumes a max path
@@ -81,11 +81,11 @@ struct Path
   std::optional<std::string> readModule(std::string_view module);
 //vm helpers
   void writeText(std::string_view text);
-  void reportError(const wren::Error& error);
+  void reportError(const goldcrest::Error& error);
   std::string resolveModule(std::string_view importer, std::string_view module);
 //main helpers
   bool isModuleAnAPITest(const char* module);
-  wren::Result runFile(wren::Vm& vm, const char* path);
+  goldcrest::Result runFile(goldcrest::Vm& vm, const char* path);
   int handle_args(int argc, const char* argv[]);
 
-#endif //WREN_TEST_H
+#endif //GOLDCREST_TEST_H

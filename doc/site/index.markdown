@@ -1,6 +1,6 @@
 ^title
 
-## Wren is a small, fast, class-based concurrent scripting language
+## Goldcrest is a small, fast, class-based concurrent scripting language
 
 ---
 
@@ -10,7 +10,7 @@ a familiar, modern [syntax][].
 <pre class="snippet">
 System.print("Hello, world!")
 
-class Wren {
+class Goldcrest {
   flyTo(city) {
     System.print("Flying to %(city)")
   }
@@ -23,31 +23,32 @@ var adjectives = Fiber.new {
 while (!adjectives.isDone) System.print(adjectives.call())
 </pre>
 
- *  **Wren is small.** The VM implementation is under [4,000 semicolons][src].
-    You can skim the whole thing in an afternoon. It's *small*, but not
-    *dense*. It is readable and [lovingly-commented][nan].
+ *  **Goldcrest is small.** The VM implementation is under [4,000
+    semicolons][src]. You can skim the whole thing in an afternoon. It's *small*,
+    but not *dense*. It is readable and [lovingly-commented][nan].
 
- *  **Wren is fast.** A fast single-pass compiler to tight bytecode, and a
-    compact object representation help Wren [compete with other dynamic
+ *  **Goldcrest is fast.** A fast single-pass compiler to tight bytecode, and a
+    compact object representation help Goldcrest [compete with other dynamic
     languages][perf].
 
- *  **Wren is class-based.** There are lots of scripting languages out there,
-    but many have unusual or non-existent object models. Wren places
+ *  **Goldcrest is class-based.** There are lots of scripting languages out
+    there, but many have unusual or non-existent object models. Goldcrest places
     [classes][] front and center.
 
- *  **Wren is concurrent.** Lightweight [fibers][] are core to the execution
-    model and let you organize your program into a flock of communicating
-    coroutines.
+ *  **Goldcrest is concurrent.** Lightweight [fibers][] are core to the
+    execution model and let you organize your program into a flock of
+    communicating coroutines.
 
- *  **Wren is a scripting language.** Wren is intended for embedding in
-    applications. It has no dependencies, a small standard library,
+ *  **Goldcrest is a scripting language.** Goldcrest is intended for embedding
+    in applications. It has no dependencies, a small standard library,
     and [an easy-to-use API][embedding]. It is written in C++26.
 
 ---
 
-You can try it [in your browser][browser]!   
-If you like the sound of this, [let's get started][started].    
-Excited? You're also welcome to [get involved][contribute]!
+Goldcrest is a fork of [Wren][], the language that all of this comes from. Scripts
+for Wren mostly run on Goldcrest, but not the other way around.
+
+If you like the sound of this, [let's get started][started].
 
 [syntax]: syntax.html
 [src]: https://github.com/wren-lang/wren/tree/main/src
@@ -57,5 +58,4 @@ Excited? You're also welcome to [get involved][contribute]!
 [fibers]: concurrency.html
 [embedding]: embedding
 [started]: getting-started.html
-[browser]: try
-[contribute]: contributing.html
+[wren]: https://wren.io

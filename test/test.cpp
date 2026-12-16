@@ -312,7 +312,7 @@
     if (buffer == nullptr)
     {
       fprintf(stderr, "Could not read file \"%s\".\n", path);
-      exit(WREN_EX_IOERR);
+      exit(GOLDCREST_EX_IOERR);
     }
 
     // Read the entire file.
@@ -320,7 +320,7 @@
     if (bytesRead < fileSize)
     {
       fprintf(stderr, "Could not read file \"%s\".\n", path);
-      exit(WREN_EX_IOERR);
+      exit(GOLDCREST_EX_IOERR);
     }
 
     // Terminate the string.
@@ -337,22 +337,22 @@
     fwrite(text.data(), 1, text.size(), stdout);
   }
 
-  void reportError(const wren::Error& error)
+  void reportError(const goldcrest::Error& error)
   {
     const std::string module(error.module);
     const std::string message(error.message);
     switch (error.type)
     {
-      case wren::ErrorType::Compile:
+      case goldcrest::ErrorType::Compile:
         fprintf(stderr, "[%s line %d] %s\n", module.c_str(), error.line,
                 message.c_str());
         break;
 
-      case wren::ErrorType::Runtime:
+      case goldcrest::ErrorType::Runtime:
         fprintf(stderr, "%s\n", message.c_str());
         break;
 
-      case wren::ErrorType::StackTrace:
+      case goldcrest::ErrorType::StackTrace:
         fprintf(stderr, "[%s line %d] in %s\n", module.c_str(), error.line,
                 message.c_str());
         break;
@@ -361,7 +361,7 @@
 
   std::optional<std::string> readModule(std::string_view module)
   {
-    const std::string path = std::string(module) + ".wren";
+    const std::string path = std::string(module) + ".crest";
     char* text = readFile(path.c_str());
     if (text == nullptr) return std::nullopt;
 
@@ -407,13 +407,13 @@
     return false;
   }
 
-  wren::Result runFile(wren::Vm& vm, const char* path)
+  goldcrest::Result runFile(goldcrest::Vm& vm, const char* path)
   {
     char* source = readFile(path);
     if (source == nullptr)
     {
       fprintf(stderr, "Could not find file \"%s\".\n", path);
-      exit(WREN_EX_NOINPUT);
+      exit(GOLDCREST_EX_NOINPUT);
     }
 
     // If it looks like a relative path, make it explicitly relative so that we
@@ -430,7 +430,7 @@
 
     pathRemoveExtension(module);
 
-    const wren::Result result = vm.interpret(module->chars, source);
+    const goldcrest::Result result = vm.interpret(module->chars, source);
 
     pathFree(module);
     free(source);
@@ -443,13 +443,14 @@
 
     if (argc < 2)
     {
-      printf("This is a Wren test runner.\nUsage: wren_test [file]\n");
-      return WREN_EX_USAGE;
+      printf("This is a Goldcrest test runner.\nUsage: goldcrest_test [file]\n");
+      return GOLDCREST_EX_USAGE;
     }
 
     if (argc == 2 && strcmp(argv[1], "--version") == 0)
     {
-      printf("wren_test is running on Wren version %s\n", WREN_VERSION_STRING);
+      printf("goldcrest_test is running on Goldcrest version %s\n",
+             GOLDCREST_VERSION_STRING);
       return 1;
     }
 

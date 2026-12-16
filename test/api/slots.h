@@ -1,4 +1,4 @@
-#include "wren.hpp"
+#include "goldcrest.hpp"
 
-wren::ForeignMethod slotsBindMethod(std::string_view signature);
-wren::ForeignClass slotsBindClass(std::string_view className);
+goldcrest::ForeignMethod slotsBindMethod(std::string_view signature);
+goldcrest::ForeignClass slotsBindClass(std::string_view className);

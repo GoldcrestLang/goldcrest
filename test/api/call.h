@@ -1,3 +1,3 @@
-#include "wren.hpp"
+#include "goldcrest.hpp"
 
-int callRunTests(wren::Vm& vm);
+int callRunTests(goldcrest::Vm& vm);

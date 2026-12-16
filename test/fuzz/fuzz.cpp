@@ -1,9 +1,9 @@
 // Runs whatever source a fuzzer comes up with: the compiler and the VM have to get
 // through it, and free all of their memory.
 //
-//     cmake -S . -B build/fuzz -DCMAKE_CXX_COMPILER=afl-clang-fast++ -DWREN_FUZZER=ON
+//     cmake -S . -B build/fuzz -DCMAKE_CXX_COMPILER=afl-clang-fast++ -DGOLDCREST_FUZZER=ON
 //     cmake --build build/fuzz
-//     python3 util/fuzz.py build/fuzz/wren_fuzz
+//     python3 util/fuzz.py build/fuzz/goldcrest_fuzz
 //
 // This is for AFL++. Built with clang++ it is a fuzzer of its own, with libFuzzer,
 // and gives longer traces for what either of them has found.
@@ -18,7 +18,7 @@
 #include <string_view>
 #include <unordered_map>
 
-#include "wren.hpp"
+#include "goldcrest.hpp"
 
 // A script gets this much, and is given up after that.
 static constexpr std::size_t MAX_MEMORY = 64 * 1024 * 1024;
@@ -72,19 +72,19 @@ static std::string twice(std::string_view text)
 {
   return std::string(text.substr(0, 1000)) + std::string(text.substr(0, 1000));
 }
-static std::optional<double> first(wren::List list)
+static std::optional<double> first(goldcrest::List list)
 {
   return list.size() > 0 ? list.at<double>(0) : std::nullopt;
 }
 
-static constexpr wren::Binding kHost[] = {
-    wren::method<"add", add>(),
-    wren::method<"twice", twice>(),
-    wren::method<"first", first>(),
+static constexpr goldcrest::Binding kHost[] = {
+    goldcrest::method<"add", add>(),
+    goldcrest::method<"twice", twice>(),
+    goldcrest::method<"first", first>(),
 };
 
 // A foreign method of any signature.
-static void lastArgument(wren::Vm& vm)
+static void lastArgument(goldcrest::Vm& vm)
 {
   const int count = vm.slotCount();
   vm.ensureSlots(count + 3);
@@ -93,27 +93,27 @@ static void lastArgument(wren::Vm& vm)
   vm.getListElement(count, -1, 0);
 }
 
-static void allocate(wren::Vm& vm) { vm.emplace<double>(0, 0, 1.0); }
+static void allocate(goldcrest::Vm& vm) { vm.emplace<double>(0, 0, 1.0); }
 
 // With [stress], garbage is collected on every allocation. That is slow, but shows
 // what is not protected from it.
-static wren::Options makeOptions(bool stress)
+static goldcrest::Options makeOptions(bool stress)
 {
-  wren::Options options;
+  goldcrest::Options options;
   options.reallocate = reallocate;
   options.initialHeapSize = 256 * 1024;
   options.minHeapSize = stress ? 0 : 64 * 1024;
   options.heapGrowthPercent = stress ? 0 : 50;
 
   options.write = [](std::string_view) {};
-  options.error = [](const wren::Error&) {};
+  options.error = [](const goldcrest::Error&) {};
   options.load = [](std::string_view name) -> std::optional<std::string>
   {
     if (name == "broken") return "class {";
     if (name.size() > 1) return std::nullopt;
     return "class A {\n construct new() {}\n static f(x) { x }\n}\nvar B = [1]\n";
   };
-  options.interrupt = [](wren::Clock::duration running)
+  options.interrupt = [](goldcrest::Clock::duration running)
       -> std::optional<std::string>
   {
     // A script can catch the error and go on.
@@ -126,7 +126,8 @@ static wren::Options makeOptions(bool stress)
                              std::string_view) { return lastArgument; };
   options.foreignClass = [](std::string_view, std::string_view)
   {
-    return wren::ForeignClass{.allocate = allocate, .finalize = [](void*) {}};
+    return goldcrest::ForeignClass{.allocate = allocate,
+                                 .finalize = [](void*) {}};
   };
   options.bind("main", "Host", kHost);
   return options;
@@ -134,12 +135,12 @@ static wren::Options makeOptions(bool stress)
 
 static void run(const std::string& source)
 {
-  static const wren::Options usual = makeOptions(false);
-  static const wren::Options stress = makeOptions(true);
+  static const goldcrest::Options usual = makeOptions(false);
+  static const goldcrest::Options stress = makeOptions(true);
 
   // The same for the same source, to see a crash again.
   const bool isStressed = std::hash<std::string>()(source) % 8 == 0;
-  wren::Vm vm(isStressed ? stress : usual);
+  goldcrest::Vm vm(isStressed ? stress : usual);
   if (isStressed) vm.collectGarbage();
 
   // What comes after an error is in a VM that has seen one.

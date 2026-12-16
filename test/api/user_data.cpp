@@ -20,24 +20,24 @@ static void* countAllocations(void* memory, size_t newSize, void* host)
   return realloc(memory, newSize);
 }
 
-static void test(wren::Vm& vm)
+static void test(goldcrest::Vm& vm)
 {
   Host host;
-  wren::Options options;
+  goldcrest::Options options;
 
   // Should default to nullptr.
   bool correct = options.host == nullptr;
 
   options.reallocate = countAllocations;
   options.host = &host;
-  wren::Vm otherVM(options);
+  goldcrest::Vm otherVM(options);
 
   // Should be able to get it, and the allocations have it.
   correct = correct && &otherVM.host<Host>() == &host && host.allocations > 0;
   vm.set(0, correct);
 }
 
-wren::ForeignMethod userDataBindMethod(std::string_view signature)
+goldcrest::ForeignMethod userDataBindMethod(std::string_view signature)
 {
   if (signature == "static UserData.test") return test;
 

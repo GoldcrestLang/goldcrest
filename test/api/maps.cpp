@@ -2,12 +2,12 @@
 
 #include "maps.h"
 
-static void newMap(wren::Vm& vm)
+static void newMap(goldcrest::Vm& vm)
 {
   vm.setNewMap(0);
 }
 
-static void invalidInsert(wren::Vm& vm)
+static void invalidInsert(goldcrest::Vm& vm)
 {
   vm.setNewMap(0);
   
@@ -17,7 +17,7 @@ static void invalidInsert(wren::Vm& vm)
   vm.setMapValue(0, 1, 2); // expect this to cause errors
 }
 
-static void insert(wren::Vm& vm)
+static void insert(goldcrest::Vm& vm)
 {
   vm.setNewMap(0);
   
@@ -49,7 +49,7 @@ static void insert(wren::Vm& vm)
   vm.setMapValue(0, 1, 2);
 }
 
-static void removeKey(wren::Vm& vm)
+static void removeKey(goldcrest::Vm& vm)
 {
   vm.ensureSlots(3);
 
@@ -57,27 +57,27 @@ static void removeKey(wren::Vm& vm)
   vm.removeMapValue(1, 2, 0);
 }
 
-static void countWren(wren::Vm& vm)
+static void countGoldcrest(goldcrest::Vm& vm)
 {
   int count = vm.mapCount(1);
   vm.set(0, count);
 }
 
-static void countAPI(wren::Vm& vm)
+static void countAPI(goldcrest::Vm& vm)
 {
   insert(vm);
   int count = vm.mapCount(0);
   vm.set(0, count);
 }
 
-static void containsWren(wren::Vm& vm)
+static void containsGoldcrest(goldcrest::Vm& vm)
 {
   bool result = vm.mapContainsKey(1, 2);
   vm.set(0, result);
 }
 
 
-static void containsAPI(wren::Vm& vm)
+static void containsAPI(goldcrest::Vm& vm)
 {
   insert(vm);
   
@@ -88,7 +88,7 @@ static void containsAPI(wren::Vm& vm)
   vm.set(0, result);
 }
 
-static void containsAPIFalse(wren::Vm& vm)
+static void containsAPIFalse(goldcrest::Vm& vm)
 {
   insert(vm);
 
@@ -100,16 +100,16 @@ static void containsAPIFalse(wren::Vm& vm)
 }
 
 
-wren::ForeignMethod mapsBindMethod(std::string_view signature)
+goldcrest::ForeignMethod mapsBindMethod(std::string_view signature)
 {
   if (signature == "static Maps.newMap()") return newMap;
   if (signature == "static Maps.insert()") return insert;
   if (signature == "static Maps.remove(_)") return removeKey;
-  if (signature == "static Maps.count(_)") return countWren;
+  if (signature == "static Maps.count(_)") return countGoldcrest;
   if (signature == "static Maps.count()") return countAPI;
   if (signature == "static Maps.contains()") return containsAPI;
   if (signature == "static Maps.containsFalse()") return containsAPIFalse;
-  if (signature == "static Maps.contains(_,_)") return containsWren;
+  if (signature == "static Maps.contains(_,_)") return containsGoldcrest;
   if (signature == "static Maps.invalidInsert(_)") return invalidInsert;
 
   return nullptr;

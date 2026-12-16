@@ -1,21 +1,21 @@
 # Changelog
 
-All notable changes to this fork of Wren are documented in this file.
+All notable changes to Goldcrest are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). What the version
-covers is the Wren language with its core library, and the embedding API in
-`wren.hpp`; the VM's own headers may change at any time.
+covers is the language with its core library, and the embedding API in
+`goldcrest.hpp`; the VM's own headers may change at any time.
 
-The fork starts from [wren-lang/wren][upstream] at [`99d2f0b8`][base], its main
-branch on 2025-11-19, with a git history of its own. The versions up to 0.4.0 are
-upstream's, described in its own words and sections.
+Goldcrest is a fork of [wren-lang/wren][upstream], made at [`99d2f0b8`][base], its
+main branch on 2025-11-19, with a git history of its own. The versions from 0.1.0 to
+0.4.0 below are Wren's, described in its own words and sections.
 
 ## [Unreleased]
 
-The VM and its API move to C++, and a script can no longer hang its host or use
-up its memory by recursing.
+The first version under a name of its own. The VM and its API move to C++, and a
+script can no longer hang its host or use up its memory by recursing.
 
 ### Added
 
@@ -25,7 +25,7 @@ up its memory by recursing.
   one of the class and not of its instances, when a method of a class uses a
   lowercase variable of the module, and when a class of another module is not
   imported. A script sees the longer text in `Fiber.error`.
-- `wren::nearest()`, for a host to suggest a name the same way.
+- `goldcrest::nearest()`, for a host to suggest a name the same way.
 - Named arguments: `Window.new("Help", width: 400, height: 300)`. They come last
   and are a single argument, a map:
   `Window.new("Help", {"width": 400, "height": 300})`. Any method that takes a map
@@ -44,13 +44,16 @@ up its memory by recursing.
   checks the arguments and converts them and the answer. `Options::bind()` takes a
   table of those for a class.
 - `Vm::frames()`, for a foreign method to find out which lines called it.
-- A CMake build: `add_subdirectory()` gives the target `wren`.
+- A CMake build: `add_subdirectory()` gives the target `goldcrest`.
 
 ### Changed
 
+- **Breaking:** the fork is called Goldcrest. Its scripts do not run on Wren, so
+  they should not look as if they did: they end in `.crest`. The header is
+  `goldcrest.hpp`, the namespace and the CMake target are `goldcrest`, and `WREN_`
+  in the names of macros and options is `GOLDCREST_`.
 - **Breaking:** the VM and its API are C++26, and a program in C can no longer link
-  to it. The header is `wren.hpp`, where it was `wren.h`, and all in it is in the
-  namespace `wren`:
+  to it. `wren.h` is gone, and there is a class for what was in it:
   - A `Vm` is made from `Options` and frees itself. Its members are what the
     `wren...()` functions were: `vm.interpret()` for `wrenInterpret()`,
     `vm.ensureSlots()` for `wrenEnsureSlots()`.

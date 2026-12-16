@@ -3,14 +3,14 @@
 
 #include "error.h"
 
-static void runtimeError(wren::Vm& vm)
+static void runtimeError(goldcrest::Vm& vm)
 {
   vm.ensureSlots(1);
   vm.set(0, "Error!");
   vm.abortFiber(0);
 }
 
-wren::ForeignMethod errorBindMethod(std::string_view signature)
+goldcrest::ForeignMethod errorBindMethod(std::string_view signature)
 {
   if (signature == "static Error.runtimeError") return runtimeError;
 

@@ -1,4 +1,4 @@
-#include "wren.hpp"
+#include "goldcrest.hpp"
 
-wren::ForeignMethod callCallsForeignBindMethod(std::string_view signature);
-int callCallsForeignRunTests(wren::Vm& vm);
+goldcrest::ForeignMethod callCallsForeignBindMethod(std::string_view signature);
+int callCallsForeignRunTests(goldcrest::Vm& vm);

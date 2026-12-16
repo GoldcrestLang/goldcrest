@@ -481,7 +481,7 @@ table.chart .chart-bar {
   border-radius: 2px;
 }
 
-table.chart .chart-bar.wren {
+table.chart .chart-bar.goldcrest, table.chart .chart-bar.wren {
   background: #1d5176;
   border-bottom: solid 1px var(--link-dark);
 }
