@@ -105,24 +105,32 @@ You can return `std::nullopt` from this function to indicate that a module
 couldn't be found. When you do this, Goldcrest will report it as a runtime
 error.
 
-### The command-line loader
+### A simple loader
 
-The [command-line tool of Wren](cli) has a very simple lookup process. It appends
-the module name and ".wren" to the directory where the main module was loaded and
-looks for that file. So, let's say you run:
+Most hosts look for a file. This one appends ".crest" to the name of the module:
 
-    $ wren code/my_program.wren
+<pre class="snippet" data-lang="cpp">
+std::optional&lt;std::string> loadModule(std::string_view name)
+{
+  std::ifstream file(std::string(name) + ".crest");
+  if (!file) return std::nullopt;
+  return std::string(std::istreambuf_iterator&lt;char>(file), {});
+}
+</pre>
 
-And that main module has:
+So with this, the following loads `some/module.crest`, starting from the directory
+that the program runs in:
 
 <pre class="snippet">
 import "some/module"
 </pre>
 
-Then the command-line VM will try to find `/code/some/module.wren`. By
-convention, forward slashes should be used as path separators, even on Windows,
+By convention, forward slashes should be used as path separators, even on Windows,
 to help ensure your scripts are platform-independent. (Forward slashes are a
 valid separator on Windows, but backslashes are not valid on other OSes.)
+
+A host that wants imports to be relative to the module they are in can set
+[`resolve`](embedding/configuring-the-vm.html#resolve) too.
 
 ## Executing the module
 

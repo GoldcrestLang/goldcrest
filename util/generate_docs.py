@@ -72,8 +72,8 @@ def is_up_to_date(path, out_path):
   return source_mod < dest_mod
 
 
-def format_file(path, skip_up_to_date):
-  in_path = os.path.join('doc/site', path)
+def format_file(path, skip_up_to_date, in_path=None):
+  in_path = in_path or os.path.join('doc/site', path)
   out_path = "build/docs/" + os.path.splitext(path)[0] + ".html"
   template_path = os.path.join("doc/site", os.path.dirname(path),
       "template.html")
@@ -102,6 +102,10 @@ def format_file(path, skip_up_to_date):
           title = args
         else:
           print(' '.join(["UNKNOWN COMMAND:", command, args]))
+
+      elif not title and line.startswith("# "):
+        # A file that is not written for the site has its title as a header.
+        title = line[2:].strip()
 
       elif MARKDOWN_HEADER.match(stripped):
         # Add anchors to the headers.
@@ -145,8 +149,6 @@ def format_file(path, skip_up_to_date):
   print("Built " + path)
 
 def copy_static():
-  shutil.copy2("doc/site/blog/rss.xml", "build/docs/blog/rss.xml")
-
   for root, dirnames, filenames in os.walk('doc/site/static'):
     for filename in filenames:
       source = os.path.join(root, filename)
@@ -168,6 +170,8 @@ def format_files(skip_up_to_date):
     for filename in fnmatch.filter(filenames, '*.markdown'):
       f = os.path.relpath(os.path.join(root, filename), 'doc/site')
       format_file(f, skip_up_to_date)
+
+  format_file('changelog.markdown', skip_up_to_date, 'CHANGELOG.md')
 
   copy_static()
 
