@@ -2,93 +2,55 @@
 
 #if WREN_OPT_META
 
-#include <cstring>
-
 #include "wren_vm.h"
 #include "wren_opt_meta.wren.inc"
 
-void metaCompile(WrenVM* vm)
+static void compile(wren::Vm& host)
 {
-  const char* source = wrenGetSlotString(vm, 1);
-  bool isExpression = wrenGetSlotBool(vm, 2);
-  bool printErrors = wrenGetSlotBool(vm, 3);
+  WrenVM* vm = host.internals();
+  const char* source = vm->slotAs<ObjString>(1)->value;
+  const bool isExpression = host.get<bool>(2);
+  const bool printErrors = host.get<bool>(3);
 
   // TODO: Allow passing in module?
   // Look up the module surrounding the callsite. This is brittle. The -2 walks
   // up the callstack assuming that the meta module has one level of
   // indirection before hitting the user's code. Any change to meta may require
   // this constant to be tweaked.
-  ObjFiber* currentFiber = vm->fiber;
-  ObjFn* fn = currentFiber->frames[currentFiber->numFrames - 2].closure->fn;
-  ObjString* module = fn->module->name;
+  const ObjFiber* fiber = vm->fiber;
+  const ObjFn* fn = fiber->frames[fiber->numFrames - 2].closure->fn;
 
-  ObjClosure* closure = vm->compileSource(module->value, source, isExpression,
-                                          printErrors);
-  
-  // Return the result. We can't use the public API for this since we have a
-  // bare ObjClosure*.
-  if (closure == nullptr)
-  {
-    vm->apiStack[0] = NULL_VAL;
-  }
-  else
-  {
-    vm->apiStack[0] = Value(closure);
-  }
+  ObjClosure* closure = vm->compileSource(Value(fn->module->name), source,
+                                          isExpression, printErrors);
+  vm->slot(0) = closure != nullptr ? Value(closure) : NULL_VAL;
 }
 
-void metaGetModuleVariables(WrenVM* vm)
+static void getModuleVariables(wren::Vm& host)
 {
-  wrenEnsureSlots(vm, 3);
-  
-  Value moduleValue = vm->modules->get(vm->apiStack[1]);
-  if (moduleValue.isUndefined())
+  WrenVM* vm = host.internals();
+
+  const ObjModule* module = vm->findModule(vm->slot(1));
+  if (module == nullptr)
   {
-    vm->apiStack[0] = NULL_VAL;
+    host.set(0, nullptr);
     return;
   }
-    
-  ObjModule* module = moduleValue.as<ObjModule>();
+
   ObjList* names = ObjList::create(vm, module->variableNames.count);
-  vm->apiStack[0] = Value(names);
-
-  // Initialize the elements to null in case a collection happens when we
-  // allocate the strings below.
   for (int i = 0; i < names->elements.count; i++)
   {
-    names->elements.data[i] = NULL_VAL;
+    names->elements[i] = Value(module->variableNames[i]);
   }
-  
-  for (int i = 0; i < names->elements.count; i++)
-  {
-    names->elements.data[i] = Value(module->variableNames[i]);
-  }
+  vm->slot(0) = Value(names);
 }
 
-const char* wrenMetaSource()
-{
-  return metaModuleSource;
-}
+const char* wrenMetaSource() { return metaModuleSource; }
 
-WrenForeignMethodFn wrenMetaBindForeignMethod(WrenVM* vm,
-                                              const char* className,
-                                              bool isStatic,
-                                              const char* signature)
+wren::ForeignMethod wrenMetaForeignMethod(std::string_view signature)
 {
-  // There is only one foreign method in the meta module.
-  ASSERT(strcmp(className, "Meta") == 0, "Should be in Meta class.");
-  ASSERT(isStatic, "Should be static.");
-  
-  if (strcmp(signature, "compile_(_,_,_)") == 0)
-  {
-    return metaCompile;
-  }
-  
-  if (strcmp(signature, "getModuleVariables_(_)") == 0)
-  {
-    return metaGetModuleVariables;
-  }
-  
+  if (signature == "compile_(_,_,_)") return compile;
+  if (signature == "getModuleVariables_(_)") return getModuleVariables;
+
   ASSERT(false, "Unknown method.");
   return nullptr;
 }

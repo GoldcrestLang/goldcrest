@@ -1117,10 +1117,7 @@ static bool system_gc(WrenVM* vm, Value* args)
 
 static bool system_writeString(WrenVM* vm, Value* args)
 {
-  if (vm->config.writeFn != nullptr)
-  {
-    vm->config.writeFn(vm, args[1].as<ObjString>()->value);
-  }
+  if (vm->options.write) vm->options.write(args[1].as<ObjString>()->text());
 
   return result(args, args[1]);
 }
@@ -1200,7 +1197,7 @@ void wrenInitializeCore(WrenVM* vm)
   //   '---------'   '-------------------'            -'
 
   // The rest of the classes can now be defined normally.
-  wrenInterpret(vm, nullptr, coreModuleSource);
+  static_cast<void>(vm->interpret(NULL_VAL, coreModuleSource));
 
   vm->boolClass = coreModule->variable("Bool").as<ObjClass>();
   primitive(vm, vm->boolClass, "toString", bool_toString);

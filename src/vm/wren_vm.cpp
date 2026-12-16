@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <cstdlib>
 #include <new>
 #include <string_view>
 
@@ -24,51 +23,15 @@
   #include <cstdio>
 #endif
 
-// The behavior of realloc() when the size is 0 is implementation defined. It
-// may return a non-nullptr pointer which must not be dereferenced but nevertheless
-// should be freed. To prevent that, we avoid calling realloc() with a zero
-// size.
-static void* defaultReallocate(void* ptr, size_t newSize, void* _)
-{
-  if (newSize == 0)
-  {
-    free(ptr);
-    return nullptr;
-  }
-
-  return realloc(ptr, newSize);
-}
-
-int wrenGetVersionNumber()
-{
-  return WREN_VERSION_NUMBER;
-}
-
-void wrenInitConfiguration(WrenConfiguration* config)
-{
-  config->reallocateFn = defaultReallocate;
-  config->resolveModuleFn = nullptr;
-  config->loadModuleFn = nullptr;
-  config->bindForeignMethodFn = nullptr;
-  config->bindForeignClassFn = nullptr;
-  config->writeFn = nullptr;
-  config->errorFn = nullptr;
-  config->initialHeapSize = 1024 * 1024 * 10;
-  config->minHeapSize = 1024 * 1024;
-  config->heapGrowthPercent = 50;
-  config->userData = nullptr;
-  config->interruptFn = nullptr;
-}
-
-WrenVM::WrenVM(const WrenConfiguration& config)
-  : config(config), methodNames(this)
+WrenVM::WrenVM(wren::Vm& host, wren::Options given)
+  : heap(given), methodNames(this), host(host), options(std::move(given))
 {
   // TODO: Should we allocate and free this during a GC?
   // TODO: Tune this.
   grayCapacity = 4;
-  gray = static_cast<Obj**>(config.reallocateFn(
-      nullptr, grayCapacity * sizeof(Obj*), config.userData));
-  nextGC = config.initialHeapSize;
+  gray = static_cast<Obj**>(options.reallocate(
+      nullptr, grayCapacity * sizeof(Obj*), options.host));
+  nextGC = options.initialHeapSize;
 
   for (std::string_view method : DIRECT_METHODS)
   {
@@ -89,43 +52,12 @@ WrenVM::~WrenVM()
   }, 0);
 
   // Free up the GC gray set.
-  config.reallocateFn(gray, 0, config.userData);
+  options.reallocate(gray, 0, options.host);
 
   // Tell the user if they didn't free any handles. We don't want to just free
   // them here because the host app may still have pointers to them that they
   // may try to use. Better to tell them about the bug early.
   ASSERT(handles == nullptr, "All handles have not been released.");
-}
-
-WrenVM* wrenNewVM(WrenConfiguration* given)
-{
-  WrenConfiguration config;
-  if (given != nullptr)
-  {
-    config = *given;
-    if (config.reallocateFn == nullptr) config.reallocateFn = defaultReallocate;
-  }
-  else
-  {
-    wrenInitConfiguration(&config);
-  }
-
-  void* memory = config.reallocateFn(nullptr, sizeof(WrenVM), config.userData);
-  return new (memory) WrenVM(config);
-}
-
-void wrenFreeVM(WrenVM* vm)
-{
-  ASSERT(vm->methodNames.count > 0, "VM appears to have already been freed.");
-
-  WrenConfiguration config = vm->config;
-  std::destroy_at(vm);
-  config.reallocateFn(vm, 0, config.userData);
-}
-
-void wrenCollectGarbage(WrenVM* vm)
-{
-  vm->collectGarbage();
 }
 
 void WrenVM::collectGarbage()
@@ -180,8 +112,8 @@ void WrenVM::collectGarbage()
 
   // Calculate the next gc point, this is the current allocation plus
   // a configured percentage of the current allocation.
-  nextGC = bytesAllocated + ((bytesAllocated * config.heapGrowthPercent) / 100);
-  if (nextGC < config.minHeapSize) nextGC = config.minHeapSize;
+  nextGC = bytesAllocated + ((bytesAllocated * options.heapGrowthPercent) / 100);
+  if (nextGC < options.minHeapSize) nextGC = options.minHeapSize;
 
   // Collect the white objects. What there is room for until the next collection
   // can stay allocated.
@@ -241,7 +173,7 @@ void* wrenReallocate(WrenVM* vm, void* memory, size_t oldSize, size_t newSize)
   if (newSize > 0) vm->countBytes(newSize - oldSize);
   else vm->bytesAllocated -= oldSize;
 
-  return vm->config.reallocateFn(memory, newSize, vm->config.userData);
+  return vm->options.reallocate(memory, newSize, vm->options.host);
 }
 
 // Captures the local variable [local] into an [Upvalue]. If that local is
@@ -312,40 +244,43 @@ static void closeUpvalues(ObjFiber* fiber, Value* last)
 
 // Looks up a foreign method in [moduleName] on [className] with [signature].
 //
-// This will try the host's foreign method binder first. If that fails, it
-// falls back to handling the built-in modules.
-static WrenForeignMethodFn findForeignMethod(WrenVM* vm,
-                                             const ObjString* moduleName,
-                                             const char* className,
+// This will try what the host bound first, then its foreign method binder. If
+// that fails, it falls back to handling the built-in modules.
+static wren::ForeignMethod findForeignMethod(WrenVM* vm,
+                                             std::string_view moduleName,
+                                             std::string_view className,
                                              bool isStatic,
-                                             const char* signature)
+                                             std::string_view signature)
 {
-  WrenForeignMethodFn method = nullptr;
-
-  if (vm->config.bindForeignMethodFn != nullptr)
+  for (const wren::BoundClass& bound : vm->options.classes)
   {
-    method = vm->config.bindForeignMethodFn(vm, moduleName->value, className,
-                                            isStatic, signature);
+    if (!isStatic || bound.module != moduleName || bound.name != className)
+    {
+      continue;
+    }
+
+    for (const wren::Binding& method : bound.methods)
+    {
+      if (signature == method.signature) return method.fn;
+    }
+  }
+
+  if (vm->options.foreignMethod)
+  {
+    const wren::ForeignMethod method =
+        vm->options.foreignMethod(moduleName, className, isStatic, signature);
+    if (method != nullptr) return method;
   }
 
   // If the host didn't provide it, see if it's an optional one.
-  if (method == nullptr)
-  {
 #if WREN_OPT_META
-    if (moduleName->text() == "meta")
-    {
-      method = wrenMetaBindForeignMethod(vm, className, isStatic, signature);
-    }
+  if (moduleName == "meta") return wrenMetaForeignMethod(signature);
 #endif
 #if WREN_OPT_RANDOM
-    if (moduleName->text() == "random")
-    {
-      method = wrenRandomBindForeignMethod(vm, className, isStatic, signature);
-    }
+  if (moduleName == "random") return wrenRandomForeignMethod(signature);
 #endif
-  }
 
-  return method;
+  return nullptr;
 }
 
 // Defines [methodValue] as a method on [classObj].
@@ -359,15 +294,15 @@ NOINLINE
 static void bindMethod(WrenVM* vm, int methodType, int symbol,
                        ObjModule* module, ObjClass* classObj, Value methodValue)
 {
-  const char* className = classObj->name->value;
+  const std::string_view className = classObj->name->text();
   bool isStatic = methodType == CODE_METHOD_STATIC;
   if (isStatic) classObj = classObj->classObj;
 
   if (methodValue.is<ObjString>())
   {
-    WrenForeignMethodFn foreign = findForeignMethod(
-        vm, module->name, className, isStatic,
-        methodValue.as<ObjString>()->value);
+    const wren::ForeignMethod foreign = findForeignMethod(
+        vm, module->name->text(), className, isStatic,
+        methodValue.as<ObjString>()->text());
     if (foreign == nullptr)
     {
       fail(vm, "Could not find foreign method '{}' for class {} in module '{}'.",
@@ -388,12 +323,12 @@ static void bindMethod(WrenVM* vm, int methodType, int symbol,
 }
 
 static void callForeign(WrenVM* vm, ObjFiber* fiber,
-                        WrenForeignMethodFn foreign, int numArgs)
+                        wren::ForeignMethod foreign, int numArgs)
 {
   ASSERT(vm->apiStack == nullptr, "Cannot already be in foreign call.");
   vm->apiStack = fiber->stackTop - numArgs;
 
-  foreign(vm);
+  foreign(vm->host);
 
   // Discard the stack slots for the arguments and temporaries but leave one
   // for the result.
@@ -451,35 +386,34 @@ static void methodNotFound(WrenVM* vm, ObjClass* classObj, Value receiver,
        wrenMethodHint(vm, classObj, receiver, signature).text());
 }
 
-// Looks up the previously loaded module with [name].
-//
-// Returns `nullptr` if no module with that name has been loaded.
-static ObjModule* getModule(WrenVM* vm, Value name)
+ObjModule* WrenVM::findModule(Value name) const
 {
-  Value moduleValue = vm->modules->get(name);
-  return !moduleValue.isUndefined() ? moduleValue.as<ObjModule>() : nullptr;
+  const Value module = modules->get(name);
+  return module.isUndefined() ? nullptr : module.as<ObjModule>();
 }
 
-static ObjClosure* compileInModule(WrenVM* vm, Value name, const char* source,
-                                   bool isExpression, bool printErrors)
+ObjClosure* WrenVM::compileSource(Value moduleName, const char* source,
+                                  bool isExpression, bool printErrors)
 {
+  Root nameRoot(this, moduleName);
+
   // See if the module has already been loaded.
-  ObjModule* module = getModule(vm, name);
+  ObjModule* module = findModule(moduleName);
   if (module == nullptr)
   {
-    module = ObjModule::create(vm, name.as<ObjString>());
+    module = ObjModule::create(this, moduleName.as<ObjString>());
 
     // It's possible for the set() below to resize the modules map,
     // and trigger a GC while doing so. When this happens it will collect
     // the module we've just created. Once in the map it is safe.
-    Root moduleRoot(vm, module);
+    Root moduleRoot(this, module);
 
     // Store it in the VM's module registry so we don't load the same module
     // multiple times.
-    vm->modules->set(name, Value(module));
+    modules->set(moduleName, Value(module));
 
     // Implicitly import the core module.
-    ObjModule* coreModule = getModule(vm, NULL_VAL);
+    ObjModule* coreModule = findModule(NULL_VAL);
     for (int i = 0; i < coreModule->variables.count; i++)
     {
       module->define(coreModule->variableNames[i]->text(),
@@ -487,7 +421,7 @@ static ObjClosure* compileInModule(WrenVM* vm, Value name, const char* source,
     }
   }
 
-  ObjFn* fn = wrenCompile(vm, module, source, isExpression, printErrors);
+  ObjFn* fn = wrenCompile(this, module, source, isExpression, printErrors);
   if (fn == nullptr)
   {
     // TODO: Should we still store the module even if it didn't compile?
@@ -495,8 +429,8 @@ static ObjClosure* compileInModule(WrenVM* vm, Value name, const char* source,
   }
 
   // Functions are always wrapped in closures.
-  Root fnRoot(vm, fn);
-  return ObjClosure::create(vm, fn);
+  Root fnRoot(this, fn);
+  return ObjClosure::create(this, fn);
 }
 
 // Verifies that [superclassValue] is a valid object to inherit from. That
@@ -560,27 +494,21 @@ static bool validateSuperclass(WrenVM* vm, Value name, Value superclassValue,
 
 static void bindForeignClass(WrenVM* vm, ObjClass* classObj, ObjModule* module)
 {
-  WrenForeignClassMethods& methods = classObj->foreign;
+  const std::string_view moduleName = module->name->text();
+  wren::ForeignClass& foreign = classObj->foreign;
 
-  // Check the optional built-in module first so the host can override it.
-
-  if (vm->config.bindForeignClassFn != nullptr)
+  // Check the optional built-in module last so the host can override it.
+  if (vm->options.foreignClass)
   {
-    methods = vm->config.bindForeignClassFn(vm, module->name->value,
-                                            classObj->name->value);
+    foreign = vm->options.foreignClass(moduleName, classObj->name->text());
   }
 
-  // If the host didn't provide it, see if it's a built in optional module.
-  if (methods.allocate == nullptr && methods.finalize == nullptr)
-  {
 #if WREN_OPT_RANDOM
-    if (module->name->text() == "random")
-    {
-      methods = wrenRandomBindForeignClass(vm, module->name->value,
-                                           classObj->name->value);
-    }
-#endif
+  if (foreign.allocate == nullptr && moduleName == "random")
+  {
+    foreign = wrenRandomForeignClass();
   }
+#endif
 }
 
 // Completes the process for creating a new class.
@@ -650,7 +578,7 @@ static void createForeign(WrenVM* vm, ObjFiber* fiber, Value* stack)
   vm->apiStack = stack;
   const int stackSize = fiber->stackSize();
 
-  classObj->foreign.allocate(vm);
+  classObj->foreign.allocate(vm->host);
 
   // The constructor is called next, with the arguments that are there: discard
   // the slots the allocator has added.
@@ -662,28 +590,21 @@ static void createForeign(WrenVM* vm, ObjFiber* fiber, Value* stack)
 static Value resolveModule(WrenVM* vm, Value name)
 {
   // If the host doesn't care to resolve, leave the name alone.
-  if (vm->config.resolveModuleFn == nullptr) return name;
+  if (!vm->options.resolve) return name;
 
-  ObjFiber* fiber = vm->fiber;
-  ObjFn* fn = fiber->topFrame().closure->fn;
-  ObjString* importer = fn->module->name;
-
-  const char* resolved = vm->config.resolveModuleFn(vm, importer->value,
-                                                    name.as<ObjString>()->value);
-  if (resolved == nullptr)
+  const ObjString* importer = vm->fiber->topFrame().closure->fn->module->name;
+  const std::optional<std::string> resolved =
+      vm->options.resolve(importer->text(), name.as<ObjString>()->text());
+  if (!resolved)
   {
     fail(vm, "Could not resolve module '{}' imported from '{}'.", name,
          importer);
     return NULL_VAL;
   }
 
-  // If they resolved to the exact same string, we don't need to copy it.
-  if (resolved == name.as<ObjString>()->value) return name;
-
-  // Copy the string into a Wren String object.
-  name = Value(ObjString::create(vm, resolved));
-  wrenReallocate(vm, const_cast<char*>(resolved), 0, 0);
-  return name;
+  // If they resolved to the same string, we don't need a new one.
+  if (*resolved == name.as<ObjString>()->text()) return name;
+  return Value(ObjString::create(vm, *resolved));
 }
 
 NOINLINE
@@ -697,38 +618,28 @@ static Value importModule(WrenVM* vm, Value name)
 
   Root nameRoot(vm, name);
 
-  WrenLoadModuleResult result = {};
+  const std::string_view text = name.as<ObjString>()->text();
 
   // Let the host try to provide the module.
-  if (vm->config.loadModuleFn != nullptr)
-  {
-    result = vm->config.loadModuleFn(vm, name.as<ObjString>()->value);
-  }
+  std::optional<std::string> loaded;
+  if (vm->options.load) loaded = vm->options.load(text);
+  const char* source = loaded ? loaded->c_str() : nullptr;
 
   // If the host didn't provide it, see if it's a built in optional module.
-  if (result.source == nullptr)
-  {
-    result.onComplete = nullptr;
-    ObjString* nameString = name.as<ObjString>();
 #if WREN_OPT_META
-    if (nameString->text() == "meta") result.source = wrenMetaSource();
+  if (source == nullptr && text == "meta") source = wrenMetaSource();
 #endif
 #if WREN_OPT_RANDOM
-    if (nameString->text() == "random") result.source = wrenRandomSource();
+  if (source == nullptr && text == "random") source = wrenRandomSource();
 #endif
-  }
 
-  if (result.source == nullptr)
+  if (source == nullptr)
   {
     fail(vm, "Could not load module '{}'.", name);
     return NULL_VAL;
   }
 
-  ObjClosure* moduleClosure = compileInModule(vm, name, result.source, false, true);
-
-  // Now that we're done, give the result back in case there's cleanup to do.
-  if(result.onComplete) result.onComplete(vm, name.as<ObjString>()->value, result);
-
+  ObjClosure* moduleClosure = vm->compileSource(name, source, false, true);
   if (moduleClosure == nullptr)
   {
     fail(vm, "Could not compile module '{}'.", name);
@@ -772,12 +683,13 @@ NOINLINE
 static bool checkInterrupt(WrenVM* vm)
 {
   vm->interruptCountdown = INTERRUPT_INTERVAL;
-  if (vm->config.interruptFn == nullptr) return true;
+  if (!vm->options.interrupt) return true;
 
-  const char* message = vm->config.interruptFn(vm);
-  if (message == nullptr) return true;
+  const std::optional<std::string> message =
+      vm->options.interrupt(vm->host.running());
+  if (!message) return true;
 
-  vm->fiber->error = Value(ObjString::create(vm, message));
+  vm->fiber->error = Value(ObjString::create(vm, *message));
   return false;
 }
 
@@ -798,7 +710,7 @@ static inline bool checkCall(WrenVM* vm, ObjFiber* fiber)
 
 // The main bytecode interpreter loop. This is where the magic happens. It is
 // also, as you can imagine, highly performance critical.
-static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
+static wren::Result runInterpreter(WrenVM* vm, ObjFiber* fiber)
 {
   // Remember the current fiber so we can find it if a GC happens.
   vm->fiber = fiber;
@@ -859,7 +771,10 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
       do                                                                       \
       {                                                                        \
         runtimeError(vm);                                                      \
-        if (vm->fiber == nullptr) return WREN_RESULT_RUNTIME_ERROR;            \
+        if (vm->fiber == nullptr)                                              \
+        {                                                                      \
+          return std::unexpected(wren::Failure::Runtime);                      \
+        }                                                                      \
         fiber = vm->fiber;                                                     \
         LOAD_FRAME();                                                          \
         DISPATCH();                                                            \
@@ -1065,7 +980,7 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
 
             // If we don't have a fiber to switch to, stop interpreting.
             fiber = vm->fiber;
-            if (fiber == nullptr) return WREN_RESULT_SUCCESS;
+            if (fiber == nullptr) return {};
             if (fiber->hasError()) RUNTIME_ERROR();
             LOAD_FRAME();
           }
@@ -1353,10 +1268,10 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
         if (fiber->caller == nullptr)
         {
           // Store the final result value at the beginning of the stack so the
-          // C API can get it.
+          // host can get it.
           fiber->stack[0] = result;
           fiber->stackTop = fiber->stack.get() + 1;
-          return WREN_RESULT_SUCCESS;
+          return {};
         }
 
         ObjFiber* resumingFiber = fiber->caller;
@@ -1527,86 +1442,28 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
   // We should only exit this function from an explicit return from CODE_RETURN
   // or a runtime error.
   UNREACHABLE();
-  return WREN_RESULT_RUNTIME_ERROR;
+  return std::unexpected(wren::Failure::Runtime);
 
   #undef READ_BYTE
   #undef READ_SHORT
 }
 
-WrenHandle* wrenMakeCallHandle(WrenVM* vm, const char* signature)
+wren::Result WrenVM::interpret(Value moduleName, const char* source)
 {
-  ASSERT(signature != nullptr, "Signature cannot be NULL.");
+  ObjClosure* closure = compileSource(moduleName, source, false, true);
+  if (closure == nullptr) return std::unexpected(wren::Failure::Compile);
 
-  std::string_view name = signature;
-  ASSERT(!name.empty(), "Signature cannot be empty.");
-
-  // Count the number parameters the method expects: those in the parentheses at
-  // the end and those of a subscript.
-  std::string_view parameters;
-  if (name.ends_with(')')) parameters = name.substr(name.rfind('('));
-  int numParams = std::ranges::count(parameters, '_');
-
-  if (name.starts_with('['))
+  ObjFiber* fiber;
   {
-    numParams += std::ranges::count(name.substr(0, name.find(']')), '_');
+    Root closureRoot(this, closure);
+    fiber = ObjFiber::create(this, closure);
   }
+  apiStack = nullptr;
 
-  // Add the signatue to the method table.
-  int method = vm->methodSymbol(name);
-  ASSERT(method <= MAX_METHODS, "Method limit reached.");
-
-  // Create a little stub function that assumes the arguments are on the stack
-  // and calls the method.
-  ObjFn* fn = ObjFn::create(vm, nullptr, numParams + 1);
-
-  // Wrap the function in a closure and then in a handle. Do this here so it
-  // doesn't get collected as we fill it in.
-  WrenHandle* value = vm->makeHandle(Value(fn));
-  value->value = Value(ObjClosure::create(vm, fn));
-
-  fn->code.write(CODE_CALL_0 + numParams);
-  fn->code.write((method >> 8) & 0xff);
-  fn->code.write(method & 0xff);
-  fn->code.write(CODE_RETURN);
-  fn->code.write(CODE_END);
-  fn->debug->sourceLines.fill(0, 5);
-  fn->setName(name);
-
-  return value;
+  return run(fiber);
 }
 
-WrenInterpretResult wrenCall(WrenVM* vm, WrenHandle* method)
-{
-  ASSERT(method != nullptr, "Method cannot be NULL.");
-  ASSERT(method->value.is<ObjClosure>(), "Method must be a method handle.");
-  ASSERT(vm->fiber != nullptr, "Must set up arguments for call first.");
-  ASSERT(vm->apiStack != nullptr, "Must set up arguments for call first.");
-  ASSERT(vm->fiber->numFrames == 0, "Can not call from a foreign method.");
-
-  ObjClosure* closure = method->value.as<ObjClosure>();
-
-  ASSERT(vm->fiber->stackSize() >= closure->fn->arity,
-         "Stack must have enough arguments for method.");
-
-  // Clear the API stack. Now that wrenCall() has control, we no longer need
-  // it. We use this being non-null to tell if re-entrant calls to foreign
-  // methods are happening, so it's important to clear it out now so that you
-  // can call foreign methods from within calls to wrenCall().
-  vm->apiStack = nullptr;
-
-  // Discard any extra temporary slots. We take for granted that the stub
-  // function has exactly one slot for each argument.
-  vm->fiber->stackTop = &vm->fiber->stack[closure->fn->maxSlots];
-
-  vm->fiber->call(closure, 0);
-  WrenInterpretResult result = runInterpreter(vm, vm->fiber);
-
-  // If the call didn't abort, then set up the API stack to point to the
-  // beginning of the stack so the host can access the call's return value.
-  if (vm->fiber != nullptr) vm->apiStack = vm->fiber->stack.get();
-
-  return result;
-}
+wren::Result WrenVM::run(ObjFiber* fiber) { return runInterpreter(this, fiber); }
 
 WrenHandle* WrenVM::makeHandle(Value value)
 {
@@ -1624,12 +1481,12 @@ WrenHandle* WrenVM::makeHandle(Value value)
   return handle;
 }
 
-void wrenReleaseHandle(WrenVM* vm, WrenHandle* handle)
+void WrenVM::releaseHandle(WrenHandle* handle)
 {
   ASSERT(handle != nullptr, "Handle cannot be NULL.");
 
   // Update the VM's head pointer if we're releasing the first handle.
-  if (vm->handles == handle) vm->handles = handle->next;
+  if (handles == handle) handles = handle->next;
 
   // Unlink it from the list.
   if (handle->prev != nullptr) handle->prev->next = handle->next;
@@ -1640,33 +1497,7 @@ void wrenReleaseHandle(WrenVM* vm, WrenHandle* handle)
   handle->prev = nullptr;
   handle->next = nullptr;
   handle->value = NULL_VAL;
-  wrenReallocate(vm, handle, 0, 0);
-}
-
-WrenInterpretResult wrenInterpret(WrenVM* vm, const char* module,
-                                  const char* source)
-{
-  ObjClosure* closure = vm->compileSource(module, source, false, true);
-  if (closure == nullptr) return WREN_RESULT_COMPILE_ERROR;
-
-  ObjFiber* fiber;
-  {
-    Root closureRoot(vm, closure);
-    fiber = ObjFiber::create(vm, closure);
-  }
-  vm->apiStack = nullptr;
-
-  return runInterpreter(vm, fiber);
-}
-
-ObjClosure* WrenVM::compileSource(const char* module, const char* source,
-                                  bool isExpression, bool printErrors)
-{
-  const Value name = module != nullptr ? Value(ObjString::create(this, module))
-                                       : NULL_VAL;
-  Root nameRoot(this, name);
-
-  return compileInModule(this, name, source, isExpression, printErrors);
+  wrenReallocate(this, handle, 0, 0);
 }
 
 int ObjModule::declare(std::string_view name, int line)
@@ -1710,377 +1541,25 @@ int ObjModule::define(std::string_view name, Value value, int* line)
   return wrenIsLocalName(name) ? -3 : symbol;
 }
 
-int wrenGetSlotCount(WrenVM* vm)
+std::optional<wren::Frame> WrenVM::frame(int index) const
 {
-  if (vm->apiStack == nullptr) return 0;
+  ASSERT(fiber != nullptr && index >= 0 && index < fiber->numFrames,
+         "No such frame.");
 
-  return static_cast<int>(vm->fiber->stackTop - vm->apiStack);
-}
-
-void wrenEnsureSlots(WrenVM* vm, int numSlots)
-{
-  // If we don't have a fiber accessible, create one for the API to use.
-  if (vm->apiStack == nullptr)
-  {
-    vm->fiber = ObjFiber::create(vm, nullptr);
-    vm->apiStack = vm->fiber->stack.get();
-  }
-
-  int currentSize = static_cast<int>(vm->fiber->stackTop - vm->apiStack);
-  if (currentSize >= numSlots) return;
-
-  // Grow the stack if needed.
-  int needed = static_cast<int>(vm->apiStack - vm->fiber->stack.get()) + numSlots;
-  vm->fiber->ensureStack(needed);
-
-  // The garbage collector looks at every slot, so the new ones need a value.
-  Value* stackTop = vm->apiStack + numSlots;
-  while (vm->fiber->stackTop < stackTop) *vm->fiber->stackTop++ = NULL_VAL;
-}
-
-// Ensures that [slot] is a valid index into the API's stack of slots.
-static void validateApiSlot(WrenVM* vm, int slot)
-{
-  ASSERT(slot >= 0, "Slot cannot be negative.");
-  ASSERT(slot < wrenGetSlotCount(vm), "Not that many slots.");
-}
-
-// Gets the type of the object in [slot].
-WrenType wrenGetSlotType(WrenVM* vm, int slot)
-{
-  validateApiSlot(vm, slot);
-  if (vm->apiStack[slot].isBool()) return WREN_TYPE_BOOL;
-  if (vm->apiStack[slot].isNum()) return WREN_TYPE_NUM;
-  if (vm->apiStack[slot].is<ObjForeign>()) return WREN_TYPE_FOREIGN;
-  if (vm->apiStack[slot].is<ObjList>()) return WREN_TYPE_LIST;
-  if (vm->apiStack[slot].is<ObjMap>()) return WREN_TYPE_MAP;
-  if (vm->apiStack[slot].isNull()) return WREN_TYPE_NULL;
-  if (vm->apiStack[slot].is<ObjString>()) return WREN_TYPE_STRING;
-
-  return WREN_TYPE_UNKNOWN;
-}
-
-bool wrenGetSlotBool(WrenVM* vm, int slot)
-{
-  validateApiSlot(vm, slot);
-  ASSERT(vm->apiStack[slot].isBool(), "Slot must hold a bool.");
-
-  return vm->apiStack[slot].asBool();
-}
-
-const char* wrenGetSlotBytes(WrenVM* vm, int slot, int* length)
-{
-  validateApiSlot(vm, slot);
-  ASSERT(vm->apiStack[slot].is<ObjString>(), "Slot must hold a string.");
-
-  ObjString* string = vm->apiStack[slot].as<ObjString>();
-  *length = string->length;
-  return string->value;
-}
-
-double wrenGetSlotDouble(WrenVM* vm, int slot)
-{
-  validateApiSlot(vm, slot);
-  ASSERT(vm->apiStack[slot].isNum(), "Slot must hold a number.");
-
-  return vm->apiStack[slot].asNum();
-}
-
-void* wrenGetSlotForeign(WrenVM* vm, int slot)
-{
-  validateApiSlot(vm, slot);
-  ASSERT(vm->apiStack[slot].is<ObjForeign>(),
-         "Slot must hold a foreign instance.");
-
-  return vm->apiStack[slot].as<ObjForeign>()->data;
-}
-
-const char* wrenGetSlotString(WrenVM* vm, int slot)
-{
-  validateApiSlot(vm, slot);
-  ASSERT(vm->apiStack[slot].is<ObjString>(), "Slot must hold a string.");
-
-  return vm->apiStack[slot].as<ObjString>()->value;
-}
-
-WrenHandle* wrenGetSlotHandle(WrenVM* vm, int slot)
-{
-  validateApiSlot(vm, slot);
-  return vm->makeHandle(vm->apiStack[slot]);
-}
-
-// Stores [value] in [slot] in the foreign call stack.
-static void setSlot(WrenVM* vm, int slot, Value value)
-{
-  validateApiSlot(vm, slot);
-  vm->apiStack[slot] = value;
-}
-
-void wrenSetSlotBool(WrenVM* vm, int slot, bool value)
-{
-  setSlot(vm, slot, Value(value));
-}
-
-void wrenSetSlotBytes(WrenVM* vm, int slot, const char* bytes, size_t length)
-{
-  ASSERT(bytes != nullptr, "Byte array cannot be NULL.");
-  setSlot(vm, slot, Value(ObjString::create(vm, {bytes, length})));
-}
-
-void wrenSetSlotDouble(WrenVM* vm, int slot, double value)
-{
-  setSlot(vm, slot, Value(value));
-}
-
-void* wrenSetSlotNewForeign(WrenVM* vm, int slot, int classSlot, size_t size)
-{
-  validateApiSlot(vm, slot);
-  validateApiSlot(vm, classSlot);
-  ASSERT(vm->apiStack[classSlot].is<ObjClass>(), "Slot must hold a class.");
-
-  ObjClass* classObj = vm->apiStack[classSlot].as<ObjClass>();
-  ASSERT(classObj->numFields == -1, "Class must be a foreign class.");
-
-  ObjForeign* foreign = ObjForeign::create(vm, classObj, size);
-  vm->apiStack[slot] = Value(foreign);
-
-  return foreign->data;
-}
-
-void wrenSetSlotNewList(WrenVM* vm, int slot)
-{
-  setSlot(vm, slot, Value(ObjList::create(vm)));
-}
-
-void wrenSetSlotNewMap(WrenVM* vm, int slot)
-{
-  setSlot(vm, slot, Value(ObjMap::create(vm)));
-}
-
-void wrenSetSlotNull(WrenVM* vm, int slot)
-{
-  setSlot(vm, slot, NULL_VAL);
-}
-
-void wrenSetSlotString(WrenVM* vm, int slot, const char* text)
-{
-  ASSERT(text != nullptr, "String cannot be NULL.");
-
-  setSlot(vm, slot, Value(ObjString::create(vm, text)));
-}
-
-void wrenSetSlotHandle(WrenVM* vm, int slot, WrenHandle* handle)
-{
-  ASSERT(handle != nullptr, "Handle cannot be NULL.");
-
-  setSlot(vm, slot, handle->value);
-}
-
-int wrenGetListCount(WrenVM* vm, int slot)
-{
-  validateApiSlot(vm, slot);
-  ASSERT(vm->apiStack[slot].is<ObjList>(), "Slot must hold a list.");
-
-  return vm->apiStack[slot].as<ObjList>()->elements.count;
-}
-
-// The element at [index] of the list in [listSlot]. Negative indices count from
-// the end.
-static Value& listElement(WrenVM* vm, int listSlot, int index)
-{
-  validateApiSlot(vm, listSlot);
-  ASSERT(vm->apiStack[listSlot].is<ObjList>(), "Slot must hold a list.");
-
-  ValueBuffer& elements = vm->apiStack[listSlot].as<ObjList>()->elements;
-  if (index < 0) index += elements.count;
-  ASSERT(index >= 0 && index < elements.count, "Index out of bounds.");
-
-  return elements[index];
-}
-
-void wrenGetListElement(WrenVM* vm, int listSlot, int index, int elementSlot)
-{
-  setSlot(vm, elementSlot, listElement(vm, listSlot, index));
-}
-
-void wrenSetListElement(WrenVM* vm, int listSlot, int index, int elementSlot)
-{
-  validateApiSlot(vm, elementSlot);
-  listElement(vm, listSlot, index) = vm->apiStack[elementSlot];
-}
-
-void wrenInsertInList(WrenVM* vm, int listSlot, int index, int elementSlot)
-{
-  validateApiSlot(vm, listSlot);
-  validateApiSlot(vm, elementSlot);
-  ASSERT(vm->apiStack[listSlot].is<ObjList>(), "Must insert into a list.");
-
-  ObjList* list = vm->apiStack[listSlot].as<ObjList>();
-
-  // Negative indices count from the end.
-  // Inserting is allowed 1 past the end.
-  if (index < 0) index = list->elements.count + 1 + index;
-
-  ASSERT(index <= list->elements.count, "Index out of bounds.");
-
-  list->insert(index, vm->apiStack[elementSlot]);
-}
-
-int wrenGetMapCount(WrenVM* vm, int slot)
-{
-  validateApiSlot(vm, slot);
-  ASSERT(vm->apiStack[slot].is<ObjMap>(), "Slot must hold a map.");
-
-  ObjMap* map = vm->apiStack[slot].as<ObjMap>();
-  return map->count;
-}
-
-bool wrenGetMapContainsKey(WrenVM* vm, int mapSlot, int keySlot)
-{
-  validateApiSlot(vm, mapSlot);
-  validateApiSlot(vm, keySlot);
-  ASSERT(vm->apiStack[mapSlot].is<ObjMap>(), "Slot must hold a map.");
-
-  Value key = vm->apiStack[keySlot];
-  ASSERT(ObjMap::isValidKey(key), "Key must be a value type");
-  if (!validateKey(vm, key)) return false;
-
-  ObjMap* map = vm->apiStack[mapSlot].as<ObjMap>();
-  Value value = map->get(key);
-
-  return !value.isUndefined();
-}
-
-void wrenGetMapValue(WrenVM* vm, int mapSlot, int keySlot, int valueSlot)
-{
-  validateApiSlot(vm, mapSlot);
-  validateApiSlot(vm, keySlot);
-  validateApiSlot(vm, valueSlot);
-  ASSERT(vm->apiStack[mapSlot].is<ObjMap>(), "Slot must hold a map.");
-
-  ObjMap* map = vm->apiStack[mapSlot].as<ObjMap>();
-  Value value = map->get(vm->apiStack[keySlot]);
-  if (value.isUndefined()) {
-    value = NULL_VAL;
-  }
-
-  vm->apiStack[valueSlot] = value;
-}
-
-void wrenSetMapValue(WrenVM* vm, int mapSlot, int keySlot, int valueSlot)
-{
-  validateApiSlot(vm, mapSlot);
-  validateApiSlot(vm, keySlot);
-  validateApiSlot(vm, valueSlot);
-  ASSERT(vm->apiStack[mapSlot].is<ObjMap>(), "Must insert into a map.");
-
-  Value key = vm->apiStack[keySlot];
-  ASSERT(ObjMap::isValidKey(key), "Key must be a value type");
-
-  if (!validateKey(vm, key)) {
-    return;
-  }
-
-  Value value = vm->apiStack[valueSlot];
-  ObjMap* map = vm->apiStack[mapSlot].as<ObjMap>();
-
-  map->set(key, value);
-}
-
-void wrenRemoveMapValue(WrenVM* vm, int mapSlot, int keySlot,
-                        int removedValueSlot)
-{
-  validateApiSlot(vm, mapSlot);
-  validateApiSlot(vm, keySlot);
-  ASSERT(vm->apiStack[mapSlot].is<ObjMap>(), "Slot must hold a map.");
-
-  Value key = vm->apiStack[keySlot];
-  if (!validateKey(vm, key)) {
-    return;
-  }
-
-  ObjMap* map = vm->apiStack[mapSlot].as<ObjMap>();
-  Value removed = map->remove(key);
-  setSlot(vm, removedValueSlot, removed);
-}
-
-// Looks up the previously loaded module called [name], or nullptr.
-static ObjModule* findModule(WrenVM* vm, const char* name)
-{
-  ASSERT(name != nullptr, "Module cannot be NULL.");
-  return getModule(vm, Value(ObjString::create(vm, name)));
-}
-
-void wrenGetVariable(WrenVM* vm, const char* module, const char* name,
-                     int slot)
-{
-  ASSERT(name != nullptr, "Variable name cannot be NULL.");
-
-  ObjModule* moduleObj = findModule(vm, module);
-  ASSERT(moduleObj != nullptr, "Could not find module.");
-
-  int variableSlot = moduleObj->variableNames.find(name);
-  ASSERT(variableSlot != -1, "Could not find variable.");
-
-  setSlot(vm, slot, moduleObj->variables[variableSlot]);
-}
-
-bool wrenHasVariable(WrenVM* vm, const char* module, const char* name)
-{
-  ASSERT(name != nullptr, "Variable name cannot be NULL.");
-
-  ObjModule* moduleObj = findModule(vm, module);
-  ASSERT(moduleObj != nullptr, "Could not find module.");
-
-  return moduleObj->variableNames.find(name) != -1;
-}
-
-bool wrenHasModule(WrenVM* vm, const char* module)
-{
-  return findModule(vm, module) != nullptr;
-}
-
-void wrenAbortFiber(WrenVM* vm, int slot)
-{
-  validateApiSlot(vm, slot);
-  vm->fiber->error = vm->apiStack[slot];
-}
-
-int wrenGetFrameCount(WrenVM* vm)
-{
-  return vm->fiber == nullptr ? 0 : vm->fiber->numFrames;
-}
-
-bool wrenGetFrame(WrenVM* vm, int index, WrenFrame* frame)
-{
-  ASSERT(index >= 0 && index < wrenGetFrameCount(vm), "No such frame.");
-
-  const CallFrame& call = vm->fiber->frames[vm->fiber->numFrames - 1 - index];
+  const CallFrame& call = fiber->frames[fiber->numFrames - 1 - index];
   const ObjFn* fn = call.closure->fn;
 
-  // The stubs wrenCall() uses have no module.
-  if (fn->module == nullptr) return false;
+  // The stubs that the host calls a method with have no module.
+  if (fn->module == nullptr) return std::nullopt;
 
   // The core module has no name. Which part of it is written in C++ and which in
   // Wren is an implementation detail.
-  if (fn->module->name == nullptr) return false;
+  if (fn->module->name == nullptr) return std::nullopt;
 
   // -1 because IP has advanced past the instruction that it just executed.
   int instruction = static_cast<int>(call.ip - fn->code.data) - 1;
   if (instruction < 0) instruction = 0;
 
-  frame->module = fn->module->name->value;
-  frame->function = fn->debug->name.get();
-  frame->line = fn->debug->sourceLines[instruction];
-  return true;
-}
-
-void* wrenGetUserData(WrenVM* vm)
-{
-  return vm->config.userData;
-}
-
-void wrenSetUserData(WrenVM* vm, void* userData)
-{
-  vm->config.userData = userData;
+  return wren::Frame{fn->module->name->text(), fn->debug->name.get(),
+                     fn->debug->sourceLines[instruction]};
 }

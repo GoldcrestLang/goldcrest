@@ -4,6 +4,9 @@
 
 #include <cstdio>
 #include <cstring>
+#include <optional>
+#include <string>
+#include <string_view>
 #include "wren.hpp"
 
 // Exit codes used by the wren binaries, following the BSD standard
@@ -72,18 +75,17 @@ struct Path
   void pathAppendChar(Path* path, char c);
   void pathJoin(Path* path, const char* string);
   void pathNormalize(Path* path);
-  char* pathToString(Path* path);
   PathType pathType(const char* path);
 //file helpers
   char* readFile(const char* path);
-  WrenLoadModuleResult readModule(WrenVM* vm, const char* module);
+  std::optional<std::string> readModule(std::string_view module);
 //vm helpers
-  void vm_write(WrenVM* vm, const char* text);
-  void reportError(WrenVM* vm, WrenErrorType type, const char* module, int line, const char* message);
-  const char* resolveModule(WrenVM* vm, const char* importer, const char* module);
+  void writeText(std::string_view text);
+  void reportError(const wren::Error& error);
+  std::string resolveModule(std::string_view importer, std::string_view module);
 //main helpers
   bool isModuleAnAPITest(const char* module);
-  WrenInterpretResult runFile(WrenVM* vm, const char* path);
+  wren::Result runFile(wren::Vm& vm, const char* path);
   int handle_args(int argc, const char* argv[]);
 
 #endif //WREN_TEST_H

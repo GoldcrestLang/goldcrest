@@ -451,14 +451,14 @@ static void printError(Parser* parser, int line, std::string_view label,
   parser->hasError = true;
   if (!parser->printErrors) return;
 
-  // Only report errors if there is a WrenErrorFn to handle them.
-  if (parser->vm->config.errorFn == nullptr) return;
+  // Only report errors if there is anyone to handle them.
+  const auto& report = parser->vm->options.error;
+  if (!report) return;
 
-  ObjString* module = parser->module->name;
-  const char* moduleName = module ? module->value : "<unknown>";
-
-  parser->vm->config.errorFn(parser->vm, WREN_ERROR_COMPILE, moduleName, line,
-                             ErrorText("{}: {}", label, message).c_str());
+  const ObjString* module = parser->module->name;
+  report({wren::ErrorType::Compile,
+          module != nullptr ? module->text() : "<unknown>", line,
+          ErrorText("{}: {}", label, message).text()});
 }
 
 // Outputs a lexical error.

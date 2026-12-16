@@ -890,8 +890,8 @@ void WrenVM::mark(Obj* obj)
   if (grayCount >= grayCapacity)
   {
     grayCapacity = grayCount * 2;
-    gray = static_cast<Obj**>(config.reallocateFn(
-        gray, grayCapacity * sizeof(Obj*), config.userData));
+    gray = static_cast<Obj**>(options.reallocate(
+        gray, grayCapacity * sizeof(Obj*), options.host));
   }
 
   gray[grayCount++] = obj;

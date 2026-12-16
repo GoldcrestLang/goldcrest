@@ -1,198 +1,177 @@
 ^title Configuring the VM
 
-When you create a Wren VM, you tweak it by passing in a pointer to a
-WrenConfiguration structure. Since Wren has no global state, you can configure
-each VM differently if your application happens to run multiple.
+When you create a Wren VM, you tweak it by passing in a `wren::Options`. Since
+Wren has no global state, you can configure each VM differently if your
+application happens to run multiple.
 
-The struct looks like:
-
-<pre class="snippet" data-lang="c">
-typedef struct
-{
-  WrenReallocateFn reallocateFn;
-  WrenLoadModuleFn loadModuleFn;
-  WrenBindForeignMethodFn bindForeignMethodFn;
-  WrenBindForeignClassFn bindForeignClassFn;
-  WrenWriteFn writeFn;
-  WrenErrorFn errorFn;
-  size_t initialHeapSize;
-  size_t minHeapSize;
-  int heapGrowthPercent;
-} WrenConfiguration;
+<pre class="snippet" data-lang="cpp">
+wren::Options options;
+options.write = [](std::string_view text) { std::cout &lt;&lt; text; };
+wren::Vm vm(options);
 </pre>
 
-Most fields have useful defaults, which you can (and should) initialize by
-calling:
-
-<pre class="snippet" data-lang="c">
-wrenInitConfiguration(&configuration);
-</pre>
-
-Calling this ensures that your VM doesn't get uninitialized configuration when
-new fields are added to WrenConfiguration. Here is what each field does, roughly
-categorized:
+All members have useful defaults, so you only set the ones you care about. Most
+are a `std::function`, so they can be a function, a lambda that captures
+something, or nothing at all. Here is what each does, roughly categorized:
 
 ## Binding
 
-The VM is isolated from the outside world. These callbacks let the VM request
-access to imported code and foreign functionality.
+The VM is isolated from the outside world. These let the VM request access to
+imported code and foreign functionality.
 
-### **`loadModuleFn`**
+### **`load`**
 
-This is the callback Wren uses to load an imported module. The VM itself does
-not know how to talk to the file system, so when an `import` statement is
-executed, it relies on the host application to locate and read the source code
-for a module.
+This is what Wren uses to load an imported module. The VM itself does not know how
+to talk to the file system, so when an `import` statement is executed, it relies
+on the host application to locate and read the source code for a module.
 
-The signature of this function is:
-
-<pre class="snippet" data-lang="c">
-WrenLoadModuleResult loadModule(WrenVM* vm, const char* name)
+<pre class="snippet" data-lang="cpp">
+options.load = [](std::string_view name) -> std::optional&lt;std::string>
+{
+  std::ifstream file(std::string(name) + ".wren");
+  if (!file) return std::nullopt;
+  return std::string(std::istreambuf_iterator&lt;char>(file), {});
+};
 </pre>
 
-When a module is imported, Wren calls this and passes in the module's name. The
-host should return the source code for that module in a `WrenLoadModuleResult` struct.
-
-<pre class="snippet" data-lang="c">
-WrenLoadModuleResult myLoadModule(WrenVM* vm, const char* name) {
-  WrenLoadModuleResult result = {0};
-    result.source = getSourceForModule(name);
-  return result;
-}
-</pre>
-
-The module loader is only be called once for any given module name. Wren caches
-the result internally so subsequent imports of the same module use the
-previously loaded code.
+Wren passes in the module's name and gets the source code of that module. It only
+asks once for any given module name. Wren caches the result internally so
+subsequent imports of the same module use the previously loaded code.
 
 If your host application isn't able to load a module with some name, it should
-make sure the `source` value is `NULL` when returned. Wren will then report that as a runtime error.
+return `std::nullopt`. Wren will then report that as a runtime error.
 
-If you don't use any `import` statements, you can leave the `loadModuleFn` field in
-the configuration set to `NULL` (the default).
+If you don't use any `import` statements, you can leave this empty.
 
-Additionally, the `WrenLoadModuleResult` allows us to add a callback for when Wren is 
-done with the `source`, so we can free the memory if needed.
+### **`resolve`**
 
-<pre class="snippet" data-lang="c">
+By default, a module is called what the `import` statement says. This lets you
+decide that, for example to make names relative to the module that has the
+`import`:
 
-static void loadModuleComplete(WrenVM* vm, 
-                               const char* module,
-                               WrenLoadModuleResult result) 
+<pre class="snippet" data-lang="cpp">
+options.resolve = [](std::string_view importer, std::string_view name)
+    -> std::optional&lt;std::string>
 {
-  if(result.source) {
-    //for example, if we used malloc to allocate
-    //our source string, we use free to release it.
-    free((void*)result.source);
-  }
-}
-
-WrenLoadModuleResult myLoadModule(WrenVM* vm, const char* name) {
-  WrenLoadModuleResult result = {0};
-    result.onComplete = loadModuleComplete;
-    result.source = getSourceForModule(name);
-  return result;
-}
+  return (std::filesystem::path(importer).parent_path() / name)
+      .lexically_normal().generic_string();
+};
 </pre>
 
-### **`bindForeignMethodFn`**
+The name it returns is what is passed to `load`, what tells whether two imports are
+of the same module, and what stack traces have. If it returns `std::nullopt`, the
+import is a runtime error.
 
-The callback Wren uses to find a foreign method and bind it to a class. See
-[this page][foreign method] for details. If your application defines no foreign
-methods, you can leave this `NULL`.
+### **`host`**
 
-[foreign method]: /embedding/calling-c-from-wren.html
+A pointer to an object of your own. Functions that a script calls get it as their
+first parameter if they want it, and `vm.host<T>()` returns it. See [this
+page][foreign method].
 
-### **`bindForeignClassFn`**
+### **`bind()`**
 
-The callback Wren uses to find a foreign class and get its foreign methods. See
+Makes C++ functions the foreign static methods of a class. See [this
+page][foreign method] for details.
+
+### **`foreignMethod`**
+
+The function Wren uses to find a foreign method that was not given to `bind()`. See
+[this page][foreign method] for details.
+
+[foreign method]: calling-c-from-wren.html
+
+### **`foreignClass`**
+
+The function Wren uses to find how the objects of a foreign class are made. See
 [this page][foreign class] for details. If your application defines no foreign
-classes, you can leave this `NULL`.
+classes, you can leave this empty.
 
-[foreign class]: /embedding/storing-c-data.html
+[foreign class]: storing-c-data.html
 
 ## Diagnostics
 
 These let you wire up some minimal output so you can tell if your code is doing
 what you expect.
 
-### **`writeFn`**
+### **`write`**
 
-This is the callback Wren uses to output text when `System.print()` or the other
-related functions are called. This is the minimal connection the VM has with the
-outside world and lets you do rudimentary "printf debugging". Its signature is:
+This is called with the text when `System.print()` or the other related functions
+are called. This is the minimal connection the VM has with the outside world and
+lets you do rudimentary "printf debugging".
 
-<pre class="snippet" data-lang="c">
-void write(WrenVM* vm, const char* text)
-</pre>
-
-Wren does *not* have a default implementation for this. It's up to you to wire
-it up to `printf()` or some other way to show the text. If you leave it `NULL`,
+Wren does *not* have a default implementation for this. If you leave it empty,
 calls to `System.print()` and others silently do nothing.
 
-### **`errorFn`**
+### **`error`**
 
-Wren uses this callback to report compile time and runtime errors. Its signature
-is:
+Wren uses this to report compile time and runtime errors. It is given a
+`wren::Error`:
 
-<pre class="snippet" data-lang="c">
-void error(
-      WrenVM* vm, 
-      WrenErrorType type,
-      const char* module,
-      int line,
-      const char* message)
-</pre>
-
-The `type` parameter is one of:
-
-<pre class="snippet" data-lang="c">
-typedef enum
+<pre class="snippet" data-lang="cpp">
+struct Error
 {
-  // A syntax or resolution error detected at compile time.
-  WREN_ERROR_COMPILE,
-
-  // The error message for a runtime error.
-  WREN_ERROR_RUNTIME,
-
-  // One entry of a runtime error's stack trace.
-  WREN_ERROR_STACK_TRACE
-} WrenErrorType;
+  ErrorType type;
+  std::string_view module;
+  int line;
+  std::string_view message;
+};
 </pre>
 
-When a compile error occurs, `errorFn` is called once with type
-`WREN_ERROR_COMPILE`, the name of the module and line where the error occurs,
-and the error message.
+When a compile error occurs, this is called with type `ErrorType::Compile`, the
+name of the module and line where the error occurs, and the error message.
 
-Runtime errors include stack traces. To handle this, Wren first calls `errorFn`
-with `WREN_ERROR_RUNTIME`, no module or line, and the runtime error's message.
-After that, it calls `errorFn` again using type `WREN_ERROR_STACK_TRACE`, once
-for each line in the stack trace. Each of those calls has the module and line
-where the method or function is defined and `message` is the name of the method
-or function.
+Runtime errors include stack traces. To handle this, Wren first calls it with
+`ErrorType::Runtime`, no module or line, and the runtime error's message. After
+that, it calls it again using type `ErrorType::StackTrace`, once for each line in
+the stack trace. Each of those calls has the module and line, and `message` is the
+name of the method or function.
 
-If you leave this `NULL`, Wren does not report any errors.
+If you leave this empty, Wren does not report any errors.
+
+## Stopping a Script
+
+### **`interrupt`**
+
+A script with an endless loop never returns. If you don't trust yours not to do
+that, set this. Wren asks it every so often whether the script may go on, with how
+long it has been running for:
+
+<pre class="snippet" data-lang="cpp">
+options.interrupt = [](wren::Clock::duration running)
+    -> std::optional&lt;std::string>
+{
+  if (running &lt; std::chrono::seconds(5)) return std::nullopt;
+  return "The script takes too long.";
+};
+</pre>
+
+A message stops the script with it as the runtime error. A script can catch that
+with `Fiber.try()`, but it is asked about again if it goes on.
+
+The time starts anew with each `interpret()` and `call()`. A foreign method that
+shows the script got somewhere can call `vm.restartClock()`, and one that spends
+time of its own `vm.leaveOut()`.
 
 ## Memory Management
 
-These fields control how the VM allocates and manages memory.
+These control how the VM allocates and manages memory.
 
-### **`reallocateFn`**
+### **`reallocate`**
 
 This lets you provide a custom memory allocation function. Its signature is:
 
-<pre class="snippet" data-lang="c">
-void* reallocate(void* memory, size_t newSize, void* userData)
+<pre class="snippet" data-lang="cpp">
+void* reallocate(void* memory, std::size_t newSize, void* host);
 </pre>
 
 Wren uses this one function to allocate, grow, shrink, and deallocate memory.
 When called, `memory` is the existing pointer to the block of memory if an
 allocation is being changed or freed. If Wren is requesting new memory, then
-`memory` is `NULL`.
+`memory` is `nullptr`.
 
 `newSize` is the number of bytes of memory being requested. If memory is being
-freed, this is zero. Your callback should allocate the proper amount of memory
-and return it.
+freed, this is zero. Your function should allocate the proper amount of memory
+and return it. `host` is the one in the options.
 
 If you don't provide a custom allocator, the VM uses a default one that relies
 on `realloc` and `free`.
@@ -204,7 +183,7 @@ triggering the first garbage collection. Setting this to a smaller number
 reduces the amount of memory Wren will have allocated at one time, but causes it
 to collect garbage more frequently.
 
-If you set this to zero, Wren uses a default size of 10MB.
+The default is 10MB.
 
 ### **`minHeapSize`**
 
@@ -217,7 +196,7 @@ This can be used to ensure that the heap does not get *too* small, which can
 in turn lead to a large number of collections afterwards as the heap grows
 back to a usable size.
 
-If zero, this defaults to 1MB.
+The default is 1MB.
 
 ### **`heapGrowthPercent`**
 
@@ -233,6 +212,6 @@ after a total of 600 bytes are allocated (including the 400 already in use.)
 Setting this to a smaller number wastes less memory, but triggers more
 frequent garbage collections.
 
-If set to zero, the VM uses a default of 50.
+The default is 50.
 
-<a href="storing-c-data.html">&larr; Storing C Data</a>
+<a href="storing-c-data.html">&larr; Storing C++ Data</a>

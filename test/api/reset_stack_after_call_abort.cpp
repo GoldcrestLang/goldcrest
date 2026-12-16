@@ -3,27 +3,15 @@
 
 #include "wren.hpp"
 
-int resetStackAfterCallAbortRunTests(WrenVM* vm)
+int resetStackAfterCallAbortRunTests(wren::Vm& vm)
 {
-  wrenEnsureSlots(vm, 1);
-  wrenGetVariable(vm, "./test/api/reset_stack_after_call_abort", "Test", 0);
-  WrenHandle* testClass = wrenGetSlotHandle(vm, 0);
+  const wren::Handle testClass =
+      vm.variable("./test/api/reset_stack_after_call_abort", "Test");
 
-  WrenHandle* abortFiber = wrenMakeCallHandle(vm, "abortFiber()");
-  WrenHandle* afterAbort = wrenMakeCallHandle(vm, "afterAbort(_,_)");
+  const wren::Handle abortFiber = vm.method("abortFiber()");
+  const wren::Handle afterAbort = vm.method("afterAbort(_,_)");
 
-  wrenEnsureSlots(vm, 1);
-  wrenSetSlotHandle(vm, 0, testClass);
-  wrenCall(vm, abortFiber);
+  if (vm.call(testClass, abortFiber)) printf("Missing runtime error.\n");
 
-  wrenEnsureSlots(vm, 3);
-  wrenSetSlotHandle(vm, 0, testClass);
-  wrenSetSlotDouble(vm, 1, 1.0);
-  wrenSetSlotDouble(vm, 2, 2.0);
-  wrenCall(vm, afterAbort);
-
-  wrenReleaseHandle(vm, testClass);
-  wrenReleaseHandle(vm, abortFiber);
-  wrenReleaseHandle(vm, afterAbort);
-  return 0;
+  return vm.call(testClass, afterAbort, 1.0, 2.0) ? 0 : 1;
 }

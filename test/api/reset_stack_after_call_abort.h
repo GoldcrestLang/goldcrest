@@ -1,3 +1,3 @@
 #include "wren.hpp"
 
-int resetStackAfterCallAbortRunTests(WrenVM* vm);
+int resetStackAfterCallAbortRunTests(wren::Vm& vm);

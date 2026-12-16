@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <string_view>
 
 #include "wren.hpp"
 
@@ -24,14 +25,14 @@
 #include "slots.h"
 #include "user_data.h"
 
-int APITest_Run(WrenVM* vm, const char* inTestName);
+int APITest_Run(wren::Vm& vm, const char* inTestName);
 
-WrenForeignMethodFn APITest_bindForeignMethod(
-    WrenVM* vm, const char* module, const char* className,
-    bool isStatic, const char* signature);
+wren::ForeignMethod APITest_bindForeignMethod(
+    std::string_view module, std::string_view className,
+    bool isStatic, std::string_view signature);
 
-WrenForeignClassMethods APITest_bindForeignClass(
-    WrenVM* vm, const char* module, const char* className);
+wren::ForeignClass APITest_bindForeignClass(
+    std::string_view module, std::string_view className);
 
 
 #endif //WREN_API_TESTS_H

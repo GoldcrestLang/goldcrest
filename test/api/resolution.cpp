@@ -1,158 +1,104 @@
+#include <algorithm>
 #include <cstdio>
-#include <cstring>
+#include <optional>
+#include <string>
 
 #include "resolution.h"
 
-static void writeFn(WrenVM* vm, const char* text)
+static void printText(std::string_view text)
 {
-  printf("%s", text);
+  fwrite(text.data(), 1, text.size(), stdout);
 }
 
-static void reportError(WrenVM* vm, WrenErrorType type,
-                        const char* module, int line, const char* message)
+static void reportError(const wren::Error& error)
 {
-  if (type == WREN_ERROR_RUNTIME) printf("%s\n", message);
+  if (error.type != wren::ErrorType::Runtime) return;
+  printf("%s\n", std::string(error.message).c_str());
 }
 
-static void loadModuleComplete(WrenVM* vm, const char* module, WrenLoadModuleResult result)
+static std::optional<std::string> loadModule(std::string_view module)
 {
-  free((void*)result.source);
+  printf("loading %s\n", std::string(module).c_str());
+
+  if (module == "main/baz/bang") return "import \"foo|bar\"";
+  return "System.print(\"ok\")";
 }
 
-static WrenLoadModuleResult loadModule(WrenVM* vm, const char* module)
+static void runTestVM(wren::Vm& vm, wren::Options options, const char* source)
 {
-  printf("loading %s\n", module);
+  options.write = printText;
+  options.error = reportError;
+  options.load = loadModule;
 
-  const char* source;
-  if (strcmp(module, "main/baz/bang") == 0)
-  {
-    source = "import \"foo|bar\"";
-  }
-  else
-  {
-    source = "System.print(\"ok\")";
-  }
-   
-  char* string = (char*)malloc(strlen(source) + 1);
-  strcpy(string, source);
-
-  WrenLoadModuleResult result = {0};
-    result.onComplete = loadModuleComplete;
-    result.source = string;
-  return result;
-}
-
-static void runTestVM(WrenVM* vm, WrenConfiguration* configuration,
-                      const char* source)
-{
-  configuration->writeFn = writeFn;
-  configuration->errorFn = reportError;
-  configuration->loadModuleFn = loadModule;
-
-  WrenVM* otherVM = wrenNewVM(configuration);
+  wren::Vm otherVM(std::move(options));
 
   // We should be able to execute code.
-  WrenInterpretResult result = wrenInterpret(otherVM, "main", source);
-  if (result != WREN_RESULT_SUCCESS)
-  {
-    wrenSetSlotString(vm, 0, "error");
-  }
-  else
-  {
-    wrenSetSlotString(vm, 0, "success");
-  }
-
-  wrenFreeVM(otherVM);
+  vm.set(0, otherVM.interpret("main", source) ? "success" : "error");
 }
 
-static void noResolver(WrenVM* vm)
+static void noResolver(wren::Vm& vm)
 {
-  WrenConfiguration configuration;
-  wrenInitConfiguration(&configuration);
-
   // Should default to no resolution function.
-  if (configuration.resolveModuleFn != nullptr)
+  wren::Options options;
+  if (options.resolve)
   {
-    wrenSetSlotString(vm, 0, "Did not have null resolve function.");
+    vm.set(0, "Did not have null resolve function.");
     return;
   }
 
-  runTestVM(vm, &configuration, "import \"foo/bar\"");
+  runTestVM(vm, options, "import \"foo/bar\"");
 }
 
-static const char* resolveToNull(WrenVM* vm, const char* importer,
-                                 const char* name)
+static std::optional<std::string> resolveToNull(std::string_view importer,
+                                                std::string_view name)
 {
-  return nullptr;
+  return std::nullopt;
 }
 
-static void returnsNull(WrenVM* vm)
+static void returnsNull(wren::Vm& vm)
 {
-  WrenConfiguration configuration;
-  wrenInitConfiguration(&configuration);
-
-  configuration.resolveModuleFn = resolveToNull;
-  runTestVM(vm, &configuration, "import \"foo/bar\"");
+  wren::Options options;
+  options.resolve = resolveToNull;
+  runTestVM(vm, options, "import \"foo/bar\"");
 }
 
-static const char* resolveChange(WrenVM* vm, const char* importer,
-                                 const char* name)
+static std::optional<std::string> resolveChange(std::string_view importer,
+                                                std::string_view name)
 {
-  // Concatenate importer and name.
-  size_t length = strlen(importer) + 1 + strlen(name) + 1;
-  char* result = (char*)malloc(length);
-  strcpy(result, importer);
-  strcat(result, "/");
-  strcat(result, name);
-
-  // Replace "|" with "/".
-  for (size_t i = 0; i < length; i++)
-  {
-    if (result[i] == '|') result[i] = '/';
-  }
-
+  std::string result = std::string(importer) + "/" + std::string(name);
+  std::ranges::replace(result, '|', '/');
   return result;
 }
 
-static void changesString(WrenVM* vm)
+static void runWithChange(wren::Vm& vm, const char* source)
 {
-  WrenConfiguration configuration;
-  wrenInitConfiguration(&configuration);
-
-  configuration.resolveModuleFn = resolveChange;
-  runTestVM(vm, &configuration, "import \"foo|bar\"");
+  wren::Options options;
+  options.resolve = resolveChange;
+  runTestVM(vm, options, source);
 }
 
-static void shared(WrenVM* vm)
+static void changesString(wren::Vm& vm)
 {
-  WrenConfiguration configuration;
-  wrenInitConfiguration(&configuration);
-
-  configuration.resolveModuleFn = resolveChange;
-  runTestVM(vm, &configuration, "import \"foo|bar\"\nimport \"foo/bar\"");
+  runWithChange(vm, "import \"foo|bar\"");
 }
 
-static void importer(WrenVM* vm)
+static void shared(wren::Vm& vm)
 {
-  WrenConfiguration configuration;
-  wrenInitConfiguration(&configuration);
-
-  configuration.resolveModuleFn = resolveChange;
-  runTestVM(vm, &configuration, "import \"baz|bang\"");
+  runWithChange(vm, "import \"foo|bar\"\nimport \"foo/bar\"");
 }
 
-WrenForeignMethodFn resolutionBindMethod(const char* signature)
+static void importer(wren::Vm& vm)
 {
-  if (strcmp(signature, "static Resolution.noResolver()") == 0) return noResolver;
-  if (strcmp(signature, "static Resolution.returnsNull()") == 0) return returnsNull;
-  if (strcmp(signature, "static Resolution.changesString()") == 0) return changesString;
-  if (strcmp(signature, "static Resolution.shared()") == 0) return shared;
-  if (strcmp(signature, "static Resolution.importer()") == 0) return importer;
+  runWithChange(vm, "import \"baz|bang\"");
+}
+
+wren::ForeignMethod resolutionBindMethod(std::string_view signature)
+{
+  if (signature == "static Resolution.noResolver()") return noResolver;
+  if (signature == "static Resolution.returnsNull()") return returnsNull;
+  if (signature == "static Resolution.changesString()") return changesString;
+  if (signature == "static Resolution.shared()") return shared;
+  if (signature == "static Resolution.importer()") return importer;
 
   return nullptr;
-}
-
-void resolutionBindClass(const char* className, WrenForeignClassMethods* methods)
-{
-//  methods->allocate = foreignClassAllocate;
 }

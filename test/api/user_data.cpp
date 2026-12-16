@@ -1,64 +1,45 @@
-#include <cstring>
+#include <cstdlib>
 
 #include "user_data.h"
 
-static const char* data = "my user data";
-static const char* otherData = "other user data";
+struct Host
+{
+  int allocations = 0;
+};
 
-void* testReallocateFn(void* ptr, size_t newSize, void* userData) {
-  if (strcmp(static_cast<const char*>(userData), data) != 0) return nullptr;
+static void* countAllocations(void* memory, size_t newSize, void* host)
+{
+  static_cast<Host*>(host)->allocations++;
 
   if (newSize == 0)
   {
-    free(ptr);
+    free(memory);
     return nullptr;
   }
 
-  return realloc(ptr, newSize);
+  return realloc(memory, newSize);
 }
 
-static void test(WrenVM* vm)
+static void test(wren::Vm& vm)
 {
-  WrenConfiguration configuration;
-  wrenInitConfiguration(&configuration);
+  Host host;
+  wren::Options options;
 
   // Should default to nullptr.
-  if (configuration.userData != nullptr)
-  {
-    wrenSetSlotBool(vm, 0, false);
-    return;
-  }
+  bool correct = options.host == nullptr;
 
-  configuration.reallocateFn = testReallocateFn;
-  configuration.userData = (void*)data;
+  options.reallocate = countAllocations;
+  options.host = &host;
+  wren::Vm otherVM(options);
 
-  WrenVM* otherVM = wrenNewVM(&configuration);
-
-  // Should be able to get it.
-  if (wrenGetUserData(otherVM) != data)
-  {
-    wrenSetSlotBool(vm, 0, false);
-    wrenFreeVM(otherVM);
-    return;
-  }
-
-  // Should be able to set it.
-  wrenSetUserData(otherVM, (void*)otherData);
-
-  if (wrenGetUserData(otherVM) != otherData)
-  {
-    wrenSetSlotBool(vm, 0, false);
-    wrenFreeVM(otherVM);
-    return;
-  }
-
-  wrenSetSlotBool(vm, 0, true);
-  wrenFreeVM(otherVM);
+  // Should be able to get it, and the allocations have it.
+  correct = correct && &otherVM.host<Host>() == &host && host.allocations > 0;
+  vm.set(0, correct);
 }
 
-WrenForeignMethodFn userDataBindMethod(const char* signature)
+wren::ForeignMethod userDataBindMethod(std::string_view signature)
 {
-  if (strcmp(signature, "static UserData.test") == 0) return test;
+  if (signature == "static UserData.test") return test;
 
   return nullptr;
 }

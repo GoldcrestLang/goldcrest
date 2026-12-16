@@ -3,45 +3,28 @@
 
 #include "wren.hpp"
 
-static void counterAllocate(WrenVM* vm)
+static void counterAllocate(wren::Vm& vm)
 {
-  double* counter = (double*)wrenSetSlotNewForeign(vm, 0, 0, sizeof(double));
-  *counter = wrenGetSlotDouble(vm, 1);
+  vm.emplace<double>(0, 0) = vm.get<double>(1);
 }
 
-void resetStackAfterForeignConstructBindClass(
-    const char* className, WrenForeignClassMethods* methods)
+wren::ForeignClass resetStackAfterForeignConstructBindClass(
+    std::string_view className)
 {
-  if (strcmp(className, "ResetStackForeign") == 0)
-  {
-    methods->allocate = counterAllocate;
-    return;
-  }
+  if (className == "ResetStackForeign") return {.allocate = counterAllocate};
+
+  return {};
 }
 
-int resetStackAfterForeignConstructRunTests(WrenVM* vm)
+int resetStackAfterForeignConstructRunTests(wren::Vm& vm)
 {
-  wrenEnsureSlots(vm, 1);
-  wrenGetVariable(vm,
-      "./test/api/reset_stack_after_foreign_construct", "Test", 0);
-  WrenHandle* testClass = wrenGetSlotHandle(vm, 0);
+  const wren::Handle testClass =
+      vm.variable("./test/api/reset_stack_after_foreign_construct", "Test");
 
-  WrenHandle* callConstruct = wrenMakeCallHandle(vm, "callConstruct()");
-  WrenHandle* afterConstruct = wrenMakeCallHandle(vm, "afterConstruct(_,_)");
+  const wren::Handle callConstruct = vm.method("callConstruct()");
+  const wren::Handle afterConstruct = vm.method("afterConstruct(_,_)");
 
-  wrenEnsureSlots(vm, 1);
-  wrenSetSlotHandle(vm, 0, testClass);
-  wrenCall(vm, callConstruct);
+  if (!vm.call(testClass, callConstruct)) return 1;
 
-  wrenEnsureSlots(vm, 3);
-  wrenSetSlotHandle(vm, 0, testClass);
-  wrenSetSlotDouble(vm, 1, 1.0);
-  wrenSetSlotDouble(vm, 2, 2.0);
-  wrenCall(vm, afterConstruct);
-
-  wrenReleaseHandle(vm, testClass);
-  wrenReleaseHandle(vm, callConstruct);
-  wrenReleaseHandle(vm, afterConstruct);
-
-  return 0;
+  return vm.call(testClass, afterConstruct, 1.0, 2.0) ? 0 : 1;
 }

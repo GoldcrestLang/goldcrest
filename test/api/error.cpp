@@ -3,16 +3,16 @@
 
 #include "error.h"
 
-static void runtimeError(WrenVM* vm)
+static void runtimeError(wren::Vm& vm)
 {
-  wrenEnsureSlots(vm, 1);
-  wrenSetSlotString(vm, 0, "Error!");
-  wrenAbortFiber(vm, 0);
+  vm.ensureSlots(1);
+  vm.set(0, "Error!");
+  vm.abortFiber(0);
 }
 
-WrenForeignMethodFn errorBindMethod(const char* signature)
+wren::ForeignMethod errorBindMethod(std::string_view signature)
 {
-  if (strcmp(signature, "static Error.runtimeError") == 0) return runtimeError;
+  if (signature == "static Error.runtimeError") return runtimeError;
 
   return nullptr;
 }

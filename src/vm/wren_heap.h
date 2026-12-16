@@ -21,7 +21,8 @@
 class Heap
 {
 public:
-  explicit Heap(const WrenConfiguration& config) : config_(config) {}
+  explicit Heap(const wren::Options& options)
+    : reallocate_(options.reallocate), host_(options.host) {}
 
   // All the objects have to be gone by now: see sweep().
   ~Heap();
@@ -111,7 +112,7 @@ private:
 
   void* reallocate(void* memory, size_t size)
   {
-    return config_.reallocateFn(memory, size, config_.userData);
+    return reallocate_(memory, size, host_);
   }
 
   Obj* allocateLarge(size_t size);
@@ -120,7 +121,9 @@ private:
   // Gives blocks without objects back until [bytes] of them are left.
   void trimSpare(size_t bytes);
 
-  const WrenConfiguration& config_;
+  // What [wren::Options] had.
+  void* (*reallocate_)(void* memory, size_t newSize, void* host);
+  void* host_;
 
   std::array<Cells, MAX_CELL / CELL_STEP> cells_;
 

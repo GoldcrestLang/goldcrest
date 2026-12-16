@@ -1,87 +1,83 @@
-#include <cstring>
+#include <optional>
+#include <string>
 
 #include "new_vm.h"
 
-static void nullConfig(WrenVM* vm)
+static void nullConfig(wren::Vm& vm)
 {
-  WrenVM* otherVM = wrenNewVM(nullptr);
+  wren::Vm otherVM;
 
   // We should be able to execute code.
-  WrenInterpretResult result = wrenInterpret(otherVM, "main", "1 + 2");
-  wrenSetSlotBool(vm, 0, result == WREN_RESULT_SUCCESS);
+  const wren::Result result = otherVM.interpret("main", "1 + 2");
+  vm.set(0, result.has_value());
 
-  wrenFreeVM(otherVM);
 }
 
-static void multipleInterpretCalls(WrenVM* vm)
+static void multipleInterpretCalls(wren::Vm& vm)
 {
-  WrenVM* otherVM = wrenNewVM(nullptr);
-  WrenInterpretResult result;
+  wren::Vm otherVM;
+  wren::Result result;
 
   bool correct = true;
 
   // Handles should be valid across calls into Wren code.
-  WrenHandle* absMethod = wrenMakeCallHandle(otherVM, "abs");
+  const wren::Handle absMethod = otherVM.method("abs");
 
-  result = wrenInterpret(otherVM, "main", "import \"random\" for Random");
-  correct = correct && (result == WREN_RESULT_SUCCESS);
+  result = otherVM.interpret("main", "import \"random\" for Random");
+  correct = correct && result.has_value();
 
   for (int i = 0; i < 5; i++) {
-    // Calling `wrenEnsureSlots()` before `wrenInterpret()` should not introduce
+    // Calling `.ensureSlots()` before `.interpret()` should not introduce
     // problems later.
-    wrenEnsureSlots(otherVM, 2);
+    otherVM.ensureSlots(2);
 
     // Calling a foreign function should succeed.
-    result = wrenInterpret(otherVM, "main", "Random.new(12345)");
-    correct = correct && (result == WREN_RESULT_SUCCESS);
+    result = otherVM.interpret("main", "Random.new(12345)");
+    correct = correct && result.has_value();
 
-    wrenEnsureSlots(otherVM, 2);
-    wrenSetSlotDouble(otherVM, 0, -i);
-    result = wrenCall(otherVM, absMethod);
-    correct = correct && (result == WREN_RESULT_SUCCESS);
+    otherVM.ensureSlots(2);
+    otherVM.set(0, -i);
+    result = otherVM.call(absMethod);
+    correct = correct && result.has_value();
 
-    double absValue = wrenGetSlotDouble(otherVM, 0);
+    double absValue = otherVM.get<double>(0);
     correct = correct && (absValue == (double)i);
   }
 
-  wrenSetSlotBool(vm, 0, correct);
-
-  wrenReleaseHandle(otherVM, absMethod);
-  wrenFreeVM(otherVM);
+  vm.set(0, correct);
 }
 
 static int interrupts = 0;
-static char lastError[64];
+static std::string lastError;
 
-static const char* interruptThird(WrenVM* vm)
+static std::optional<std::string> interruptThird(wren::Clock::duration running)
 {
-  return ++interrupts % 3 == 0 ? "Interrupted." : nullptr;
+  if (++interrupts % 3 != 0) return std::nullopt;
+  return "Interrupted.";
 }
 
-static void saveError(WrenVM* vm, WrenErrorType type, const char* module,
-                      int line, const char* message)
+static void saveError(const wren::Error& error)
 {
-  if (type != WREN_ERROR_RUNTIME) return;
-  strncpy(lastError, message, sizeof(lastError) - 1);
+  if (error.type == wren::ErrorType::Runtime) lastError = error.message;
 }
 
 // Runs [source], which never ends by itself, and checks that the host stops it.
-static bool isInterrupted(WrenVM* vm, const char* source)
+static bool isInterrupted(wren::Vm& vm, const char* source)
 {
-  lastError[0] = '\0';
-  return wrenInterpret(vm, "main", source) == WREN_RESULT_RUNTIME_ERROR &&
-      strcmp(lastError, "Interrupted.") == 0;
+  lastError.clear();
+  return vm.interpret("main", source) ==
+             std::unexpected(wren::Failure::Runtime) &&
+         lastError == "Interrupted.";
 }
 
-static void interrupt(WrenVM* vm)
+static void interrupt(wren::Vm& vm)
 {
-  WrenConfiguration config;
-  wrenInitConfiguration(&config);
-  bool correct = config.interruptFn == nullptr;
+  wren::Options options;
+  bool correct = !options.interrupt;
 
-  config.interruptFn = interruptThird;
-  config.errorFn = saveError;
-  WrenVM* otherVM = wrenNewVM(&config);
+  options.interrupt = interruptThird;
+  options.error = saveError;
+  wren::Vm otherVM(options);
 
   correct = correct && isInterrupted(otherVM, "while (true) {}");
   correct = correct && isInterrupted(otherVM, "Fiber.new {\n while (true) {}\n }.call()");
@@ -101,24 +97,22 @@ static void interrupt(WrenVM* vm)
       "f.call(60)");
 
   // A script can catch it.
-  correct = correct && wrenInterpret(otherVM, "main",
+  correct = correct && otherVM.interpret("main",
       "var error = Fiber.new {\n while (true) {}\n }.try()\n"
-      "if (error != \"Interrupted.\") Fiber.abort(\"wrong error\")")
-      == WREN_RESULT_SUCCESS;
+      "if (error != \"Interrupted.\") Fiber.abort(\"wrong error\")").has_value();
 
   // The VM is still good afterwards.
   correct = correct &&
-      wrenInterpret(otherVM, "main", "1 + 2") == WREN_RESULT_SUCCESS;
+      otherVM.interpret("main", "1 + 2").has_value();
 
-  wrenSetSlotBool(vm, 0, correct);
-  wrenFreeVM(otherVM);
+  vm.set(0, correct);
 }
 
-WrenForeignMethodFn newVMBindMethod(const char* signature)
+wren::ForeignMethod newVMBindMethod(std::string_view signature)
 {
-  if (strcmp(signature, "static VM.nullConfig()") == 0) return nullConfig;
-  if (strcmp(signature, "static VM.multipleInterpretCalls()") == 0) return multipleInterpretCalls;
-  if (strcmp(signature, "static VM.interrupt()") == 0) return interrupt;
+  if (signature == "static VM.nullConfig()") return nullConfig;
+  if (signature == "static VM.multipleInterpretCalls()") return multipleInterpretCalls;
+  if (signature == "static VM.interrupt()") return interrupt;
 
   return nullptr;
 }

@@ -1,4 +1,4 @@
 #include "wren.hpp"
 
-WrenForeignMethodFn callCallsForeignBindMethod(const char* signature);
-int callCallsForeignRunTests(WrenVM* vm);
+wren::ForeignMethod callCallsForeignBindMethod(std::string_view signature);
+int callCallsForeignRunTests(wren::Vm& vm);

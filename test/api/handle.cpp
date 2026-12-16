@@ -2,23 +2,24 @@
 
 #include "handle.h"
 
-static WrenHandle* handle;
+// Only in between the two calls: it must not outlive the VM.
+static wren::Handle handle;
 
-static void setValue(WrenVM* vm)
+static void setValue(wren::Vm& vm)
 {
-  handle = wrenGetSlotHandle(vm, 1);
+  handle = vm.get<wren::Handle>(1);
 }
 
-static void getValue(WrenVM* vm)
+static void getValue(wren::Vm& vm)
 {
-  wrenSetSlotHandle(vm, 0, handle);
-  wrenReleaseHandle(vm, handle);
+  vm.set(0, handle);
+  handle.reset();
 }
 
-WrenForeignMethodFn handleBindMethod(const char* signature)
+wren::ForeignMethod handleBindMethod(std::string_view signature)
 {
-  if (strcmp(signature, "static Handle.value=(_)") == 0) return setValue;
-  if (strcmp(signature, "static Handle.value") == 0) return getValue;
+  if (signature == "static Handle.value=(_)") return setValue;
+  if (signature == "static Handle.value") return getValue;
 
   return nullptr;
 }

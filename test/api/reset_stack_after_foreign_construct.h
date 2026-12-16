@@ -1,5 +1,5 @@
 #include "wren.hpp"
 
-void resetStackAfterForeignConstructBindClass(
-    const char* className, WrenForeignClassMethods* methods);
-int resetStackAfterForeignConstructRunTests(WrenVM* vm);
+wren::ForeignClass resetStackAfterForeignConstructBindClass(
+    std::string_view className);
+int resetStackAfterForeignConstructRunTests(wren::Vm& vm);

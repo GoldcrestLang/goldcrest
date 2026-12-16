@@ -1,3 +1,3 @@
 #include "wren.hpp"
 
-int callWrenCallRootRunTests(WrenVM* vm);
+int callWrenCallRootRunTests(wren::Vm& vm);

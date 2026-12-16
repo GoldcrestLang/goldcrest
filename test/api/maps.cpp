@@ -2,129 +2,115 @@
 
 #include "maps.h"
 
-static void newMap(WrenVM* vm)
+static void newMap(wren::Vm& vm)
 {
-  wrenSetSlotNewMap(vm, 0);
+  vm.setNewMap(0);
 }
 
-static void invalidInsert(WrenVM* vm)
+static void invalidInsert(wren::Vm& vm)
 {
-  wrenSetSlotNewMap(vm, 0);
+  vm.setNewMap(0);
   
-  wrenEnsureSlots(vm, 3);
+  vm.ensureSlots(3);
   // Foreign Class is in slot 1
-  wrenSetSlotString(vm, 2, "England");
-  wrenSetMapValue(vm, 0, 1, 2); // expect this to cause errors
+  vm.set(2, "England");
+  vm.setMapValue(0, 1, 2); // expect this to cause errors
 }
 
-static void insert(WrenVM* vm)
+static void insert(wren::Vm& vm)
 {
-  wrenSetSlotNewMap(vm, 0);
+  vm.setNewMap(0);
   
-  wrenEnsureSlots(vm, 3);
+  vm.ensureSlots(3);
 
   // Insert String
-  wrenSetSlotString(vm, 1, "England");
-  wrenSetSlotString(vm, 2, "London");
-  wrenSetMapValue(vm, 0, 1, 2);
+  vm.set(1, "England");
+  vm.set(2, "London");
+  vm.setMapValue(0, 1, 2);
 
   // Insert Double
-  wrenSetSlotDouble(vm, 1, 1.0);
-  wrenSetSlotDouble(vm, 2, 42.0);
-  wrenSetMapValue(vm, 0, 1, 2);
+  vm.set(1, 1.0);
+  vm.set(2, 42.0);
+  vm.setMapValue(0, 1, 2);
 
   // Insert Boolean
-  wrenSetSlotBool(vm, 1, false);
-  wrenSetSlotBool(vm, 2, true);
-  wrenSetMapValue(vm, 0, 1, 2);
+  vm.set(1, false);
+  vm.set(2, true);
+  vm.setMapValue(0, 1, 2);
 
   // Insert Null
-  wrenSetSlotNull(vm, 1);
-  wrenSetSlotNull(vm, 2);
-  wrenSetMapValue(vm, 0, 1, 2);
+  vm.set(1, nullptr);
+  vm.set(2, nullptr);
+  vm.setMapValue(0, 1, 2);
 
   // Insert List
-  wrenSetSlotString(vm, 1, "Empty");
-  wrenSetSlotNewList(vm, 2);
-  wrenSetMapValue(vm, 0, 1, 2);
+  vm.set(1, "Empty");
+  vm.setNewList(2);
+  vm.setMapValue(0, 1, 2);
 }
 
-static void removeKey(WrenVM* vm)
+static void removeKey(wren::Vm& vm)
 {
-  wrenEnsureSlots(vm, 3);
+  vm.ensureSlots(3);
 
-  wrenSetSlotString(vm, 2, "key");
-  wrenRemoveMapValue(vm, 1, 2, 0);
+  vm.set(2, "key");
+  vm.removeMapValue(1, 2, 0);
 }
 
-static void countWren(WrenVM* vm)
+static void countWren(wren::Vm& vm)
 {
-  int count = wrenGetMapCount(vm, 1);
-  wrenSetSlotDouble(vm, 0, count);
+  int count = vm.mapCount(1);
+  vm.set(0, count);
 }
 
-static void countAPI(WrenVM* vm)
+static void countAPI(wren::Vm& vm)
 {
   insert(vm);
-  int count = wrenGetMapCount(vm, 0);
-  wrenSetSlotDouble(vm, 0, count);
+  int count = vm.mapCount(0);
+  vm.set(0, count);
 }
 
-static void containsWren(WrenVM* vm)
+static void containsWren(wren::Vm& vm)
 {
-  bool result = wrenGetMapContainsKey(vm, 1, 2);
-  wrenSetSlotBool(vm, 0, result);
+  bool result = vm.mapContainsKey(1, 2);
+  vm.set(0, result);
 }
 
 
-static void containsAPI(WrenVM* vm)
+static void containsAPI(wren::Vm& vm)
 {
   insert(vm);
   
-  wrenEnsureSlots(vm, 1);
-  wrenSetSlotString(vm, 1, "England");
+  vm.ensureSlots(1);
+  vm.set(1, "England");
 
-  bool result = wrenGetMapContainsKey(vm, 0, 1);
-  wrenSetSlotBool(vm, 0, result);
+  bool result = vm.mapContainsKey(0, 1);
+  vm.set(0, result);
 }
 
-static void containsAPIFalse(WrenVM* vm)
+static void containsAPIFalse(wren::Vm& vm)
 {
   insert(vm);
 
-  wrenEnsureSlots(vm, 1);
-  wrenSetSlotString(vm, 1, "DefinitelyNotARealKey");
+  vm.ensureSlots(1);
+  vm.set(1, "DefinitelyNotARealKey");
 
-  bool result = wrenGetMapContainsKey(vm, 0, 1);
-  wrenSetSlotBool(vm, 0, result);
+  bool result = vm.mapContainsKey(0, 1);
+  vm.set(0, result);
 }
 
 
-WrenForeignMethodFn mapsBindMethod(const char* signature)
+wren::ForeignMethod mapsBindMethod(std::string_view signature)
 {
-  if (strcmp(signature, "static Maps.newMap()") == 0) return newMap;
-  if (strcmp(signature, "static Maps.insert()") == 0) return insert;
-  if (strcmp(signature, "static Maps.remove(_)") == 0) return removeKey;
-  if (strcmp(signature, "static Maps.count(_)") == 0) return countWren;
-  if (strcmp(signature, "static Maps.count()") == 0) return countAPI;
-  if (strcmp(signature, "static Maps.contains()") == 0) return containsAPI;
-  if (strcmp(signature, "static Maps.containsFalse()") == 0) return containsAPIFalse;
-  if (strcmp(signature, "static Maps.contains(_,_)") == 0) return containsWren;
-  if (strcmp(signature, "static Maps.invalidInsert(_)") == 0) return invalidInsert;
+  if (signature == "static Maps.newMap()") return newMap;
+  if (signature == "static Maps.insert()") return insert;
+  if (signature == "static Maps.remove(_)") return removeKey;
+  if (signature == "static Maps.count(_)") return countWren;
+  if (signature == "static Maps.count()") return countAPI;
+  if (signature == "static Maps.contains()") return containsAPI;
+  if (signature == "static Maps.containsFalse()") return containsAPIFalse;
+  if (signature == "static Maps.contains(_,_)") return containsWren;
+  if (signature == "static Maps.invalidInsert(_)") return invalidInsert;
 
   return nullptr;
-}
-
-void foreignAllocate(WrenVM* vm) {
-  wrenSetSlotNewForeign(vm, 0, 0, 0);
-}
-
-void mapBindClass(
-    const char* className, WrenForeignClassMethods* methods)
-{
-  if (strcmp(className, "ForeignClass") == 0)
-  {
-    methods->allocate = foreignAllocate;
-    return;
-  }
 }

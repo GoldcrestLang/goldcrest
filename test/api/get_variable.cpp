@@ -2,65 +2,65 @@
 
 #include "get_variable.h"
 
-static void beforeDefined(WrenVM* vm)
+static void beforeDefined(wren::Vm& vm)
 {
-  wrenGetVariable(vm, "./test/api/get_variable", "A", 0);
+  vm.getVariable("./test/api/get_variable", "A", 0);
 }
 
-static void afterDefined(WrenVM* vm)
+static void afterDefined(wren::Vm& vm)
 {
-  wrenGetVariable(vm, "./test/api/get_variable", "A", 0);
+  vm.getVariable("./test/api/get_variable", "A", 0);
 }
 
-static void afterAssigned(WrenVM* vm)
+static void afterAssigned(wren::Vm& vm)
 {
-  wrenGetVariable(vm, "./test/api/get_variable", "A", 0);
+  vm.getVariable("./test/api/get_variable", "A", 0);
 }
 
-static void otherSlot(WrenVM* vm)
+static void otherSlot(wren::Vm& vm)
 {
-  wrenEnsureSlots(vm, 3);
-  wrenGetVariable(vm, "./test/api/get_variable", "B", 2);
+  vm.ensureSlots(3);
+  vm.getVariable("./test/api/get_variable", "B", 2);
 
   // Move it into return position.
-  const char* string = wrenGetSlotString(vm, 2);
-  wrenSetSlotString(vm, 0, string);
+  const std::string_view string = vm.get<std::string_view>(2);
+  vm.set(0, string);
 }
 
-static void otherModule(WrenVM* vm)
+static void otherModule(wren::Vm& vm)
 {
-  wrenGetVariable(vm, "./test/api/get_variable_module", "Variable", 0);
+  vm.getVariable("./test/api/get_variable_module", "Variable", 0);
 }
 
-static void hasVariable(WrenVM* vm)
+static void hasVariable(wren::Vm& vm)
 {
-  const char* module = wrenGetSlotString(vm, 1);
-  const char* variable = wrenGetSlotString(vm, 2);
+  const std::string_view module = vm.get<std::string_view>(1);
+  const std::string_view variable = vm.get<std::string_view>(2);
 
-  bool result = wrenHasVariable(vm, module, variable);
-  wrenEnsureSlots(vm, 1);
-  wrenSetSlotBool(vm, 0, result);
+  bool result = vm.hasVariable(module, variable);
+  vm.ensureSlots(1);
+  vm.set(0, result);
 }
 
-static void hasModule(WrenVM* vm)
+static void hasModule(wren::Vm& vm)
 {
-  const char* module = wrenGetSlotString(vm, 1);
+  const std::string_view module = vm.get<std::string_view>(1);
 
-  bool result = wrenHasModule(vm, module);
-  wrenEnsureSlots(vm, 1);
-  wrenSetSlotBool(vm, 0, result);
+  bool result = vm.hasModule(module);
+  vm.ensureSlots(1);
+  vm.set(0, result);
 }
 
-WrenForeignMethodFn getVariableBindMethod(const char* signature)
+wren::ForeignMethod getVariableBindMethod(std::string_view signature)
 {
-  if (strcmp(signature, "static GetVariable.beforeDefined()") == 0) return beforeDefined;
-  if (strcmp(signature, "static GetVariable.afterDefined()") == 0) return afterDefined;
-  if (strcmp(signature, "static GetVariable.afterAssigned()") == 0) return afterAssigned;
-  if (strcmp(signature, "static GetVariable.otherSlot()") == 0) return otherSlot;
-  if (strcmp(signature, "static GetVariable.otherModule()") == 0) return otherModule;
+  if (signature == "static GetVariable.beforeDefined()") return beforeDefined;
+  if (signature == "static GetVariable.afterDefined()") return afterDefined;
+  if (signature == "static GetVariable.afterAssigned()") return afterAssigned;
+  if (signature == "static GetVariable.otherSlot()") return otherSlot;
+  if (signature == "static GetVariable.otherModule()") return otherModule;
   
-  if (strcmp(signature, "static Has.variable(_,_)") == 0) return hasVariable;
-  if (strcmp(signature, "static Has.module(_)") == 0) return hasModule;
+  if (signature == "static Has.variable(_,_)") return hasVariable;
+  if (signature == "static Has.module(_)") return hasModule;
 
   return nullptr;
 }

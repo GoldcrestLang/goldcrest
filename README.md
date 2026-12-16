@@ -53,10 +53,10 @@ constexpr wren::Binding kCounter[] = {wren::method<"add", add>()};
 wren::Options options;
 options.host = &counter;
 options.write = [](std::string_view text) { std::cout << text; };
+options.bind("main", "Counter", kCounter);  // class Counter { foreign static add(n) }
 
 wren::Vm vm(options);
-vm.bind("main", "Counter", kCounter);  // class Counter { foreign static add(n) }
-vm.interpret("main", source);
+if (!vm.interpret("main", source)) return;
 
 const wren::Handle type = vm.variable("main", "Counter");
 if (vm.call(type, vm.method("reaches(_)"), 10)) done = vm.answer<bool>();

@@ -31,14 +31,14 @@ static void report(const wren::Error& error)
   const std::string message(error.message);
   switch (error.type)
   {
-    case WREN_ERROR_COMPILE:
+    case wren::ErrorType::Compile:
       printf("[%s line %d] [Error] %s\n", module.c_str(), error.line,
              message.c_str());
       break;
-    case WREN_ERROR_RUNTIME:
+    case wren::ErrorType::Runtime:
       printf("[Runtime Error] %s\n", message.c_str());
       break;
-    case WREN_ERROR_STACK_TRACE:
+    case wren::ErrorType::StackTrace:
       printf("[%s line %d] in %s\n", module.c_str(), error.line,
              message.c_str());
       break;
@@ -53,9 +53,9 @@ int main()
     fwrite(text.data(), 1, text.size(), stdout);
   };
   options.error = report;
+  options.bind("main", "Host", kHost);
 
   wren::Vm vm(options);
-  vm.bind("main", "Host", kHost);
   if (!vm.interpret("main", kScript)) return 1;
 
   const wren::Handle script = vm.variable("main", "Script");

@@ -80,28 +80,28 @@ string is used to locate a blob of source code.
 When the host application creates a new Wren VM, it provides a module loader
 function:
 
-<pre class="snippet" data-lang="c">
-WrenConfiguration config;
-config.loadModuleFn = loadModule;
+<pre class="snippet" data-lang="cpp">
+wren::Options options;
+options.load = loadModule;
 
-// Other configuration...
+// Other options...
 
-WrenVM* vm = wrenNewVM(&config);
+wren::Vm vm(options);
 </pre>
 
 That function has this signature:
 
-<pre class="snippet" data-lang="c">
-WrenLoadModuleResult WrenLoadModuleFn(WrenVM* vm, const char* name);
+<pre class="snippet" data-lang="cpp">
+std::optional&lt;std::string> loadModule(std::string_view name);
 </pre>
 
 Whenever a module is imported, the VM calls this and passes it the name of the
 module. The embedder is expected to return the source code contents of the
-module in a `WrenLoadModuleResult`. When you embed Wren in your app, you can handle
-this however you want: reach out to the file system, look inside resources bundled
-into your app, whatever.
+module. When you embed Wren in your app, you can handle this however you want:
+reach out to the file system, look inside resources bundled into your app,
+whatever.
 
-You can return the source field as `NULL` from this function to indicate that a module
+You can return `std::nullopt` from this function to indicate that a module
 couldn't be found. When you do this, Wren will report it as a runtime error.
 
 ### The command-line loader

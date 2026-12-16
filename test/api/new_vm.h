@@ -1,3 +1,3 @@
 #include "wren.hpp"
 
-WrenForeignMethodFn newVMBindMethod(const char* signature);
+wren::ForeignMethod newVMBindMethod(std::string_view signature);

@@ -9,23 +9,17 @@ static constexpr int TRACE_END_FRAMES = 20;
 void wrenDebugPrintStackTrace(WrenVM* vm)
 {
   // Bail if the host doesn't enable printing errors.
-  if (vm->config.errorFn == nullptr) return;
+  const auto& report = vm->options.error;
+  if (!report) return;
 
-  ObjFiber* fiber = vm->fiber;
-  if (fiber->error.is<ObjString>())
-  {
-    vm->config.errorFn(vm, WREN_ERROR_RUNTIME,
-                       nullptr, -1, fiber->error.as<ObjString>()->value);
-  }
-  else
-  {
-    // TODO: Print something a little useful here. Maybe the name of the error's
-    // class?
-    vm->config.errorFn(vm, WREN_ERROR_RUNTIME,
-                       nullptr, -1, "[error object]");
-  }
+  // TODO: Print something a little useful for another object. Maybe the name of
+  // its class?
+  const ObjFiber* fiber = vm->fiber;
+  report({wren::ErrorType::Runtime, {}, -1,
+          fiber->error.is<ObjString>() ? fiber->error.as<ObjString>()->text()
+                                       : "[error object]"});
 
-  int count = wrenGetFrameCount(vm);
+  const int count = fiber->numFrames;
   for (int i = 0; i < count; i++)
   {
     // Skip the middle of a deep one.
@@ -34,10 +28,11 @@ void wrenDebugPrintStackTrace(WrenVM* vm)
       i = count - TRACE_END_FRAMES;
     }
 
-    WrenFrame frame;
-    if (!wrenGetFrame(vm, i, &frame)) continue;
-    vm->config.errorFn(vm, WREN_ERROR_STACK_TRACE, frame.module, frame.line,
-                       frame.function);
+    if (const std::optional<wren::Frame> frame = vm->frame(i))
+    {
+      report({wren::ErrorType::StackTrace, frame->module, frame->line,
+              frame->function});
+    }
   }
 }
 

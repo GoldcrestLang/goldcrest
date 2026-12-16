@@ -1,3 +1,3 @@
 #include "wren.hpp"
 
-WrenForeignMethodFn errorBindMethod(const char* signature);
+wren::ForeignMethod errorBindMethod(std::string_view signature);

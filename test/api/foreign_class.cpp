@@ -5,38 +5,34 @@
 
 static int finalized = 0;
 
-static void apiFinalized(WrenVM* vm)
+static void apiFinalized(wren::Vm& vm)
 {
-  wrenSetSlotDouble(vm, 0, finalized);
+  vm.set(0, finalized);
 }
 
-static void counterAllocate(WrenVM* vm)
+static void counterAllocate(wren::Vm& vm)
 {
-  double* value = (double*)wrenSetSlotNewForeign(vm, 0, 0, sizeof(double));
-  *value = 0;
+  vm.emplace<double>(0, 0) = 0;
 }
 
-static void counterIncrement(WrenVM* vm)
+static void counterIncrement(wren::Vm& vm)
 {
-  double* value = (double*)wrenGetSlotForeign(vm, 0);
-  double increment = wrenGetSlotDouble(vm, 1);
-
-  *value += increment;
+  vm.foreign<double>(0) += vm.get<double>(1);
 }
 
-static void counterValue(WrenVM* vm)
+static void counterValue(wren::Vm& vm)
 {
-  double value = *(double*)wrenGetSlotForeign(vm, 0);
-  wrenSetSlotDouble(vm, 0, value);
+  vm.set(0, vm.foreign<double>(0));
 }
 
-static void pointAllocate(WrenVM* vm)
+static void pointAllocate(wren::Vm& vm)
 {
-  double* coordinates = (double*)wrenSetSlotNewForeign(vm, 0, 0, sizeof(double[3]));
+  double* coordinates = static_cast<double*>(
+      vm.setNewForeign(0, 0, sizeof(double[3])));
 
   // This gets called by both constructors, so sniff the slot count to see
   // which one was invoked.
-  if (wrenGetSlotCount(vm) == 1)
+  if (vm.slotCount() == 1)
   {
     coordinates[0] = 0.0;
     coordinates[1] = 0.0;
@@ -44,33 +40,32 @@ static void pointAllocate(WrenVM* vm)
   }
   else
   {
-    coordinates[0] = wrenGetSlotDouble(vm, 1);
-    coordinates[1] = wrenGetSlotDouble(vm, 2);
-    coordinates[2] = wrenGetSlotDouble(vm, 3);
+    coordinates[0] = vm.get<double>(1);
+    coordinates[1] = vm.get<double>(2);
+    coordinates[2] = vm.get<double>(3);
   }
 }
 
-static void pointTranslate(WrenVM* vm)
+static void pointTranslate(wren::Vm& vm)
 {
-  double* coordinates = (double*)wrenGetSlotForeign(vm, 0);
-  coordinates[0] += wrenGetSlotDouble(vm, 1);
-  coordinates[1] += wrenGetSlotDouble(vm, 2);
-  coordinates[2] += wrenGetSlotDouble(vm, 3);
+  double* coordinates = &vm.foreign<double>(0);
+  coordinates[0] += vm.get<double>(1);
+  coordinates[1] += vm.get<double>(2);
+  coordinates[2] += vm.get<double>(3);
 }
 
-static void pointToString(WrenVM* vm)
+static void pointToString(wren::Vm& vm)
 {
-  double* coordinates = (double*)wrenGetSlotForeign(vm, 0);
+  double* coordinates = &vm.foreign<double>(0);
   char result[100];
   sprintf(result, "(%g, %g, %g)",
       coordinates[0], coordinates[1], coordinates[2]);
-  wrenSetSlotString(vm, 0, result);
+  vm.set(0, result);
 }
 
-static void resourceAllocate(WrenVM* vm)
+static void resourceAllocate(wren::Vm& vm)
 {
-  int* value = (int*)wrenSetSlotNewForeign(vm, 0, 0, sizeof(int));
-  *value = 123;
+  vm.emplace<int>(0, 0) = 123;
 }
 
 static void resourceFinalize(void* data)
@@ -82,49 +77,32 @@ static void resourceFinalize(void* data)
   finalized++;
 }
 
-static void badClassAllocate(WrenVM* vm)
+static void badClassAllocate(wren::Vm& vm)
 {
-  wrenEnsureSlots(vm, 1);
-  wrenSetSlotString(vm, 0, "Something went wrong");
-  wrenAbortFiber(vm, 0);
+  vm.abortFiber("Something went wrong");
 }
 
-WrenForeignMethodFn foreignClassBindMethod(const char* signature)
+wren::ForeignMethod foreignClassBindMethod(std::string_view signature)
 {
-  if (strcmp(signature, "static ForeignClass.finalized") == 0) return apiFinalized;
-  if (strcmp(signature, "Counter.increment(_)") == 0) return counterIncrement;
-  if (strcmp(signature, "Counter.value") == 0) return counterValue;
-  if (strcmp(signature, "Point.translate(_,_,_)") == 0) return pointTranslate;
-  if (strcmp(signature, "Point.toString") == 0) return pointToString;
+  if (signature == "static ForeignClass.finalized") return apiFinalized;
+  if (signature == "Counter.increment(_)") return counterIncrement;
+  if (signature == "Counter.value") return counterValue;
+  if (signature == "Point.translate(_,_,_)") return pointTranslate;
+  if (signature == "Point.toString") return pointToString;
 
   return nullptr;
 }
 
-void foreignClassBindClass(
-    const char* className, WrenForeignClassMethods* methods)
+wren::ForeignClass foreignClassBindClass(std::string_view className)
 {
-  if (strcmp(className, "Counter") == 0)
+  if (className == "Counter") return {.allocate = counterAllocate};
+  if (className == "Point") return {.allocate = pointAllocate};
+  if (className == "Resource")
   {
-    methods->allocate = counterAllocate;
-    return;
+    return {.allocate = resourceAllocate, .finalize = resourceFinalize};
   }
 
-  if (strcmp(className, "Point") == 0)
-  {
-    methods->allocate = pointAllocate;
-    return;
-  }
+  if (className == "BadClass") return {.allocate = badClassAllocate};
 
-  if (strcmp(className, "Resource") == 0)
-  {
-    methods->allocate = resourceAllocate;
-    methods->finalize = resourceFinalize;
-    return;
-  }
-
-  if (strcmp(className, "BadClass") == 0)
-  {
-    methods->allocate = badClassAllocate;
-    return;
-  }
+  return {};
 }

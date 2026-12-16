@@ -114,20 +114,18 @@ struct WrenVM
   WrenHandle* handles = nullptr;
 
   // Pointer to the bottom of the range of stack slots available for use from
-  // the C API. During a foreign method, this will be in the stack of the fiber
+  // the host. During a foreign method, this will be in the stack of the fiber
   // that is executing a method.
   //
   // If not in a foreign method, this is initially nullptr. If the user requests
-  // slots by calling wrenEnsureSlots(), a stack is created and this is
+  // slots by calling [wren::Vm::ensureSlots], a stack is created and this is
   // initialized.
   Value* apiStack = nullptr;
 
-  WrenConfiguration config;
-
   // All the objects.
-  Heap heap{config};
+  Heap heap;
 
-  // Loop iterations and calls left until [config.interruptFn] is called.
+  // Loop iterations and calls left until [wren::Options::interrupt] is called.
   int interruptCountdown = INTERRUPT_INTERVAL;
 
   // Compiler and debugger data:
@@ -141,7 +139,11 @@ struct WrenVM
   // Method calls are dispatched directly by index in this table.
   SymbolTable methodNames;
 
-  explicit WrenVM(const WrenConfiguration& config);
+  // What the host sees of this, and what it asked for.
+  wren::Vm& host;
+  wren::Options options;
+
+  WrenVM(wren::Vm& host, wren::Options options);
   ~WrenVM();
 
   // The symbol of the method called [name], a new one if need be.
@@ -169,12 +171,55 @@ struct WrenVM
   // Creates a new [WrenHandle] for [value].
   WrenHandle* makeHandle(Value value);
 
-  // Compiles [source] in the context of [module] and wraps it in a closure that
-  // can execute it.
+  // Frees [handle], which can no longer be used.
+  void releaseHandle(WrenHandle* handle);
+
+  // Looks up the previously loaded module with [name]: a string, or null for the
+  // core module.
+  //
+  // Returns nullptr if no module with that name has been loaded.
+  ObjModule* findModule(Value name) const;
+
+  // Compiles [source] in the context of the module called [moduleName], which is
+  // made if need be, and wraps it in a closure that can execute it.
   //
   // Returns nullptr if a compile error occurred.
-  ObjClosure* compileSource(const char* module, const char* source,
+  ObjClosure* compileSource(Value moduleName, const char* source,
                             bool isExpression, bool printErrors);
+
+  // Runs [source] in a new fiber in the context of the module called
+  // [moduleName].
+  wren::Result interpret(Value moduleName, const char* source);
+
+  // Runs [fiber] until it, and whatever it calls, is done.
+  wren::Result run(ObjFiber* fiber);
+
+  // The call [index] away from the innermost one of the current fiber, or nullopt
+  // for one that a script's author has no source of.
+  std::optional<wren::Frame> frame(int index) const;
+
+  // The number of slots the host has: see [wren::Vm].
+  int slotCount() const
+  {
+    if (apiStack == nullptr) return 0;
+    return static_cast<int>(fiber->stackTop - apiStack);
+  }
+
+  // One of those slots.
+  Value& slot(int index)
+  {
+    ASSERT(index >= 0, "Slot cannot be negative.");
+    ASSERT(index < slotCount(), "Not that many slots.");
+    return apiStack[index];
+  }
+
+  // The object in a slot, which has to be a [T].
+  template <typename T>
+  T* slotAs(int index)
+  {
+    ASSERT(slot(index).is<T>(), "Slot must hold an object of another type.");
+    return slot(index).as<T>();
+  }
 
   // Counts [newBytes] about to be allocated, and collects garbage first if it is
   // time to.

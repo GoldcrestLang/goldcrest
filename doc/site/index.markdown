@@ -41,8 +41,7 @@ while (!adjectives.isDone) System.print(adjectives.call())
 
  *  **Wren is a scripting language.** Wren is intended for embedding in
     applications. It has no dependencies, a small standard library,
-    and [an easy-to-use C API][embedding]. It compiles cleanly as C99, C++98
-    or anything later.
+    and [an easy-to-use API][embedding]. It is written in C++26.
 
 ---
 

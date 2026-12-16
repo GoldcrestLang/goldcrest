@@ -3,16 +3,16 @@
 
 #include "benchmark.h"
 
-static void arguments(WrenVM* vm)
+static void arguments(wren::Vm& vm)
 {
   double result = 0;
 
-  result += wrenGetSlotDouble(vm, 1);
-  result += wrenGetSlotDouble(vm, 2);
-  result += wrenGetSlotDouble(vm, 3);
-  result += wrenGetSlotDouble(vm, 4);
+  result += vm.get<double>(1);
+  result += vm.get<double>(2);
+  result += vm.get<double>(3);
+  result += vm.get<double>(4);
 
-  wrenSetSlotDouble(vm, 0, result);
+  vm.set(0, result);
 }
 
 const char* testScript =
@@ -20,62 +20,57 @@ const char* testScript =
 "  static method(a, b, c, d) { a + b + c + d }\n"
 "}\n";
 
-static void call(WrenVM* vm)
+static void call(wren::Vm& vm)
 {
-  int iterations = (int)wrenGetSlotDouble(vm, 1);
+  int iterations = (int)vm.get<double>(1);
 
   // Since the VM is not re-entrant, we can't call from within this foreign
   // method. Instead, make a new VM to run the call test in.
-  WrenConfiguration config;
-  wrenInitConfiguration(&config);
-  WrenVM* otherVM = wrenNewVM(&config);
+  wren::Vm otherVM;
 
-  wrenInterpret(otherVM, "main", testScript);
+  if (!otherVM.interpret("main", testScript))
+  {
+    vm.set(0, false);
+    return;
+  }
 
-  WrenHandle* method = wrenMakeCallHandle(otherVM, "method(_,_,_,_)");
-
-  wrenEnsureSlots(otherVM, 1);
-  wrenGetVariable(otherVM, "main", "Test", 0);
-  WrenHandle* testClass = wrenGetSlotHandle(otherVM, 0);
+  const wren::Handle method = otherVM.method("method(_,_,_,_)");
+  const wren::Handle testClass = otherVM.variable("main", "Test");
 
   double startTime = (double)clock() / CLOCKS_PER_SEC;
 
   double result = 0;
   for (int i = 0; i < iterations; i++)
   {
-    wrenEnsureSlots(otherVM, 5);
-    wrenSetSlotHandle(otherVM, 0, testClass);
-    wrenSetSlotDouble(otherVM, 1, 1.0);
-    wrenSetSlotDouble(otherVM, 2, 2.0);
-    wrenSetSlotDouble(otherVM, 3, 3.0);
-    wrenSetSlotDouble(otherVM, 4, 4.0);
+    otherVM.ensureSlots(5);
+    otherVM.set(0, testClass);
+    otherVM.set(1, 1.0);
+    otherVM.set(2, 2.0);
+    otherVM.set(3, 3.0);
+    otherVM.set(4, 4.0);
 
-    wrenCall(otherVM, method);
+    if (!otherVM.call(method)) break;
 
-    result += wrenGetSlotDouble(otherVM, 0);
+    result += otherVM.get<double>(0);
   }
 
   double elapsed = (double)clock() / CLOCKS_PER_SEC - startTime;
 
-  wrenReleaseHandle(otherVM, testClass);
-  wrenReleaseHandle(otherVM, method);
-  wrenFreeVM(otherVM);
-
   if (result == (1.0 + 2.0 + 3.0 + 4.0) * iterations)
   {
-    wrenSetSlotDouble(vm, 0, elapsed);
+    vm.set(0, elapsed);
   }
   else
   {
     // Got the wrong result.
-    wrenSetSlotBool(vm, 0, false);
+    vm.set(0, false);
   }
 }
 
-WrenForeignMethodFn benchmarkBindMethod(const char* signature)
+wren::ForeignMethod benchmarkBindMethod(std::string_view signature)
 {
-  if (strcmp(signature, "static Benchmark.arguments(_,_,_,_)") == 0) return arguments;
-  if (strcmp(signature, "static Benchmark.call(_)") == 0) return call;
+  if (signature == "static Benchmark.arguments(_,_,_,_)") return arguments;
+  if (signature == "static Benchmark.call(_)") return call;
 
   return nullptr;
 }

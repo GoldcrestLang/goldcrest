@@ -1,5 +1,4 @@
 #include "wren.hpp"
 
-WrenForeignMethodFn foreignClassBindMethod(const char* signature);
-void foreignClassBindClass(
-    const char* className, WrenForeignClassMethods* methods);
+wren::ForeignMethod foreignClassBindMethod(std::string_view signature);
+wren::ForeignClass foreignClassBindClass(std::string_view className);

@@ -3,43 +3,39 @@
 
 #include "wren.hpp"
 
-static void api(WrenVM *vm) {
+static void api(wren::Vm& vm) {
   // Grow the slot array. This should trigger the stack to be moved.
-  wrenEnsureSlots(vm, 10);
-  wrenSetSlotNewList(vm, 0);
+  vm.ensureSlots(10);
+  vm.setNewList(0);
 
   for (int i = 1; i < 10; i++)
   {
-    wrenSetSlotDouble(vm, i, i);
-    wrenInsertInList(vm, 0, -1, i);
+    vm.set(i, i);
+    vm.insertInList(0, -1, i);
   }
 }
 
-WrenForeignMethodFn callCallsForeignBindMethod(const char* signature)
+wren::ForeignMethod callCallsForeignBindMethod(std::string_view signature)
 {
-  if (strcmp(signature, "static CallCallsForeign.api()") == 0) return api;
+  if (signature == "static CallCallsForeign.api()") return api;
 
   return nullptr;
 }
 
-int callCallsForeignRunTests(WrenVM* vm)
+int callCallsForeignRunTests(wren::Vm& vm)
 {
-  wrenEnsureSlots(vm, 1);
-  wrenGetVariable(vm, "./test/api/call_calls_foreign", "CallCallsForeign", 0);
-  WrenHandle* apiClass = wrenGetSlotHandle(vm, 0);
-  WrenHandle *call = wrenMakeCallHandle(vm, "call(_)");
+  const wren::Handle apiClass =
+      vm.variable("./test/api/call_calls_foreign", "CallCallsForeign");
+  const wren::Handle call = vm.method("call(_)");
 
-  wrenEnsureSlots(vm, 2);
-  wrenSetSlotHandle(vm, 0, apiClass);
-  wrenSetSlotString(vm, 1, "parameter");
+  vm.ensureSlots(2);
+  vm.set(0, apiClass);
+  vm.set(1, "parameter");
 
-  printf("slots before %d\n", wrenGetSlotCount(vm));
-  wrenCall(vm, call);
+  printf("slots before %d\n", vm.slotCount());
+  const wren::Result result = vm.call(call);
 
   // We should have a single slot count for the return.
-  printf("slots after %d\n", wrenGetSlotCount(vm));
-
-  wrenReleaseHandle(vm, call);
-  wrenReleaseHandle(vm, apiClass);
-  return 0;
+  printf("slots after %d\n", vm.slotCount());
+  return result ? 0 : 1;
 }

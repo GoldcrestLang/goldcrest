@@ -1,88 +1,63 @@
 #include "./api_tests.h"
 
+#include <string>
+
 static const char* testName = nullptr;
 
-WrenForeignMethodFn APITest_bindForeignMethod(
-    WrenVM* vm, const char* module, const char* className,
-    bool isStatic, const char* signature)
+wren::ForeignMethod APITest_bindForeignMethod(
+    std::string_view module, std::string_view className,
+    bool isStatic, std::string_view signature)
 {
-  if (strncmp(module, "./test/", 7) != 0) return nullptr;
+  if (!module.starts_with("./test/")) return nullptr;
 
   // For convenience, concatenate all of the method qualifiers into a single
   // signature string.
-  char fullName[256];
-  fullName[0] = '\0';
-  if (isStatic) strcat(fullName, "static ");
-  strcat(fullName, className);
-  strcat(fullName, ".");
-  strcat(fullName, signature);
+  std::string fullName = isStatic ? "static " : "";
+  fullName += className;
+  fullName += ".";
+  fullName += signature;
 
-  WrenForeignMethodFn method = nullptr;
+  for (const auto bind : {
+           benchmarkBindMethod,
+           callCallsForeignBindMethod,
+           errorBindMethod,
+           getVariableBindMethod,
+           foreignClassBindMethod,
+           handleBindMethod,
+           listsBindMethod,
+           mapsBindMethod,
+           newVMBindMethod,
+           resolutionBindMethod,
+           slotsBindMethod,
+           userDataBindMethod})
+  {
+    if (const wren::ForeignMethod method = bind(fullName)) return method;
+  }
 
-  method = benchmarkBindMethod(fullName);
-  if (method != nullptr) return method;
-
-  method = callCallsForeignBindMethod(fullName);
-  if (method != nullptr) return method;
-
-  method = errorBindMethod(fullName);
-  if (method != nullptr) return method;
-
-  method = getVariableBindMethod(fullName);
-  if (method != nullptr) return method;
-
-  method = foreignClassBindMethod(fullName);
-  if (method != nullptr) return method;
-
-  method = handleBindMethod(fullName);
-  if (method != nullptr) return method;
-
-  method = listsBindMethod(fullName);
-  if (method != nullptr) return method;
-
-  method = mapsBindMethod(fullName);
-  if (method != nullptr) return method;
-
-  method = newVMBindMethod(fullName);
-  if (method != nullptr) return method;
-
-  method = resolutionBindMethod(fullName);
-  if (method != nullptr) return method;
-
-  method = slotsBindMethod(fullName);
-  if (method != nullptr) return method;
-
-  method = userDataBindMethod(fullName);
-  if (method != nullptr) return method;
-
-  fprintf(stderr,
-      "Unknown foreign method '%s' for test '%s'\n", fullName, testName);
+  fprintf(stderr, "Unknown foreign method '%s' for test '%s'\n",
+          fullName.c_str(), testName);
   exit(1);
-  return nullptr;
 }
 
-WrenForeignClassMethods APITest_bindForeignClass(
-    WrenVM* vm, const char* module, const char* className)
+wren::ForeignClass APITest_bindForeignClass(
+    std::string_view module, std::string_view className)
 {
-  WrenForeignClassMethods methods = { nullptr, nullptr };
-  if (strncmp(module, "./test/api", 7) != 0) return methods;
+  if (!module.starts_with("./test/")) return {};
 
-  foreignClassBindClass(className, &methods);
-  if (methods.allocate != nullptr) return methods;
+  for (const auto bind : {foreignClassBindClass,
+                          resetStackAfterForeignConstructBindClass,
+                          slotsBindClass})
+  {
+    const wren::ForeignClass methods = bind(className);
+    if (methods.allocate != nullptr) return methods;
+  }
 
-  resetStackAfterForeignConstructBindClass(className, &methods);
-  if (methods.allocate != nullptr) return methods;
-
-  slotsBindClass(className, &methods);
-  if (methods.allocate != nullptr) return methods;
-
-  fprintf(stderr,
-          "Unknown foreign class '%s' for test '%s'\n", className, testName);
+  fprintf(stderr, "Unknown foreign class '%s' for test '%s'\n",
+          std::string(className).c_str(), testName);
   exit(1);
-  return methods;
 }
 
-int APITest_Run(WrenVM* vm, const char* inTestName)
+int APITest_Run(wren::Vm& vm, const char* inTestName)
 {
   testName = inTestName;
   if (strstr(inTestName, "/call.wren") != nullptr)

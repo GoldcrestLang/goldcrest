@@ -290,14 +290,6 @@
     free(result);
   }
 
-  char* pathToString(Path* path)
-  {
-    char* string = (char*)malloc(path->length + 1);
-    memcpy(string, path->chars, path->length);
-    string[path->length] = '\0';
-    return string;
-  }
-
 //file helpers
 
   // Reads the contents of the file at [path] and returns it as a heap allocated
@@ -340,59 +332,42 @@
 
 //VM bindings
 
-  void vm_write(WrenVM* vm, const char* text)
+  void writeText(std::string_view text)
   {
-    printf("%s", text);
+    fwrite(text.data(), 1, text.size(), stdout);
   }
 
-  void reportError(WrenVM* vm, WrenErrorType type, 
-    const char* module, int line, const char* message)
+  void reportError(const wren::Error& error)
   {
-    switch (type)
+    const std::string module(error.module);
+    const std::string message(error.message);
+    switch (error.type)
     {
-      case WREN_ERROR_COMPILE:
-        fprintf(stderr, "[%s line %d] %s\n", module, line, message);
+      case wren::ErrorType::Compile:
+        fprintf(stderr, "[%s line %d] %s\n", module.c_str(), error.line,
+                message.c_str());
         break;
 
-      case WREN_ERROR_RUNTIME:
-        fprintf(stderr, "%s\n", message);
+      case wren::ErrorType::Runtime:
+        fprintf(stderr, "%s\n", message.c_str());
         break;
 
-      case WREN_ERROR_STACK_TRACE:
-        fprintf(stderr, "[%s line %d] in %s\n", module, line, message);
+      case wren::ErrorType::StackTrace:
+        fprintf(stderr, "[%s line %d] in %s\n", module.c_str(), error.line,
+                message.c_str());
         break;
     }
   }
 
-  void readModuleComplete(WrenVM* vm, const char* module, WrenLoadModuleResult result)
+  std::optional<std::string> readModule(std::string_view module)
   {
-    if (result.source) {
-      free((void*)result.source);
-      result.source = nullptr;
-    }
-  }
+    const std::string path = std::string(module) + ".wren";
+    char* text = readFile(path.c_str());
+    if (text == nullptr) return std::nullopt;
 
-  WrenLoadModuleResult readModule(WrenVM* vm, const char* module) 
-  {
-    //source may or may not be null
-    WrenLoadModuleResult result = {0};
-
-    #ifdef WREN_TRY
-      return result;
-    #endif
-
-    Path* filePath = pathNew(module);
-
-    // Add a ".wren" file extension.
-    pathAppendString(filePath, ".wren");
-
-    char* source = readFile(filePath->chars);
-    pathFree(filePath);
-
-      result.source = source;
-      result.onComplete = readModuleComplete;
-    return result;
-
+    std::string source = text;
+    free(text);
+    return source;
   }
 
   // Applies the CLI's import resolution policy. The rules are:
@@ -402,20 +377,22 @@
   //   containing [importer] and then normalized.
   //
   //   For example, importing "./a/./b/../c" from "./d/e/f" gives you "./d/e/a/c".
-  const char* resolveModule(WrenVM* vm, const char* importer, const char* module)
+  std::string resolveModule(std::string_view importer, std::string_view module)
   {
+    const std::string name(module);
+
     // Logical import strings are used as-is and need no resolution.
-    if (pathType(module) == PATH_TYPE_SIMPLE) return module;
+    if (pathType(name.c_str()) == PATH_TYPE_SIMPLE) return name;
 
     // Get the directory containing the importing module.
-    Path* path = pathNew(importer);
+    Path* path = pathNew(std::string(importer).c_str());
     pathDirName(path);
 
     // Add the relative import path.
-    pathJoin(path, module);
+    pathJoin(path, name.c_str());
 
     pathNormalize(path);
-    char* resolved = pathToString(path);
+    std::string resolved(path->chars, path->length);
 
     pathFree(path);
     return resolved;
@@ -430,7 +407,7 @@
     return false;
   }
 
-  WrenInterpretResult runFile(WrenVM* vm, const char* path)
+  wren::Result runFile(wren::Vm& vm, const char* path)
   {
     char* source = readFile(path);
     if (source == nullptr)
@@ -453,7 +430,7 @@
 
     pathRemoveExtension(module);
 
-    WrenInterpretResult result = wrenInterpret(vm, module->chars, source);
+    const wren::Result result = vm.interpret(module->chars, source);
 
     pathFree(module);
     free(source);

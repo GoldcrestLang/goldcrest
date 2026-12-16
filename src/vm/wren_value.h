@@ -631,7 +631,7 @@ enum class FiberState
   Try,
 
   // The fiber was directly invoked by `runInterpreter()`. This means it's the
-  // initial fiber used by a call to `wrenCall()` or `wrenInterpret()`.
+  // initial fiber used by [wren::Vm::call] or [wren::Vm::interpret].
   Root,
 
   // The fiber is invoked some other way. If [caller] is `nullptr` then the fiber
@@ -764,14 +764,14 @@ struct Method
   union
   {
     Primitive primitive;
-    WrenForeignMethodFn foreign;
+    wren::ForeignMethod foreign;
     ObjClosure* closure;
   } as = {};
 
   Method() = default;
   Method(Primitive primitive, MethodType type)
     : type(type), as{.primitive = primitive} {}
-  explicit Method(WrenForeignMethodFn foreign)
+  explicit Method(wren::ForeignMethod foreign)
     : type(MethodType::Foreign), as{.foreign = foreign} {}
   explicit Method(ObjClosure* closure)
     : type(MethodType::Block), as{.closure = closure} {}
@@ -804,7 +804,7 @@ struct ObjClass : Obj
 
   // For a foreign class, what makes and finalizes its objects. Either may be
   // missing.
-  WrenForeignClassMethods foreign = {};
+  wren::ForeignClass foreign;
 
   // The ClassAttribute for the class, if any
   Value attributes = NULL_VAL;
@@ -834,11 +834,11 @@ struct ObjForeign : Obj
 
   // What to call with [data] when the object is collected, or nullptr. Its class
   // may be gone by then.
-  WrenFinalizerFn finalize;
+  wren::Finalizer finalize;
 
   uint8_t data[FLEXIBLE_ARRAY];
 
-  explicit ObjForeign(WrenFinalizerFn finalize) : Obj(TYPE), finalize(finalize) {}
+  explicit ObjForeign(wren::Finalizer finalize) : Obj(TYPE), finalize(finalize) {}
 
   // Creates a new object of the given [classObj] with [size] bytes of data, all
   // zero.

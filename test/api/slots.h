@@ -1,4 +1,4 @@
 #include "wren.hpp"
 
-WrenForeignMethodFn slotsBindMethod(const char* signature);
-void slotsBindClass(const char* className, WrenForeignClassMethods* methods);
+wren::ForeignMethod slotsBindMethod(std::string_view signature);
+wren::ForeignClass slotsBindClass(std::string_view className);

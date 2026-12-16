@@ -11,13 +11,15 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "wren.hpp"
 
 static int failures = 0;
 
-static void check(bool ok, const char* what)
+// [ok] is a bool or a wren::Result.
+static void check(const auto& ok, const char* what)
 {
   if (ok) return;
   failures++;
@@ -116,9 +118,9 @@ static void where(Host& host)
   }
 }
 // One that reads its slots itself.
-static void raw(WrenVM* vm)
+static void raw(wren::Vm& vm)
 {
-  wren::put(vm, 0, wren::host<Host>(vm).calls + wrenGetSlotCount(vm));
+  vm.set(0, vm.host<Host>().calls + vm.slotCount());
 }
 
 using wren::getter;
@@ -285,11 +287,17 @@ static wren::Options optionsFor(Host& host)
 static void testBinding()
 {
   Host host;
-  wren::Vm vm(optionsFor(host));
-  vm.bind("main", "T", kMethods);
+  wren::Options options = optionsFor(host);
+  options.bind("main", "T", kMethods);
+  wren::Vm vm(std::move(options));
   check(vm.interpret("main", kBindScript), "the bound functions run");
   check(host.printed.empty(), host.printed.c_str());
   for (const std::string& error : host.errors) check(false, error.c_str());
+
+  using namespace std::string_view_literals;
+  check(vm.interpret("main", "System.print(\"a\\0b\")") &&
+            host.printed == "a\0b\n"sv,
+        "a zero byte is printed like any other");
 
   // What a script handed over outlives its call.
   check(host.kept != nullptr, "a value is kept");
@@ -328,9 +336,9 @@ static void testCalls()
     if (running < std::chrono::milliseconds(20)) return std::nullopt;
     return "too long";
   };
+  options.bind("lib", "Lib", kLib);
   wren::Vm vm(std::move(options));
   host.vm = &vm;
-  vm.bind("lib", "Lib", kLib);
 
   check(!vm.hasVariable("main", "T"), "no module, no variable");
   if (!vm.interpret("main", kMain))
@@ -369,7 +377,7 @@ static void testCalls()
   check(idle.has_value() && !idle->has_value(), "but an optional one");
   check(vm.call(type, vm.method("first(_)"), std::vector<std::optional<int>>{{}}),
         "an optional in");
-  check(wrenGetSlotType(vm.get(), 0) == WREN_TYPE_NULL, "is null");
+  check(vm.type(0) == wren::Type::Null, "is null");
 
   check(host.errors.empty(), "no errors so far");
   check(!vm.call(type, vm.method("fails()")), "a call that throws");
@@ -379,10 +387,14 @@ static void testCalls()
         "and the next one works");
 
   host.errors.clear();
-  check(!vm.interpret("main", "var ="), "a source that does not compile");
+  check(vm.interpret("main", "var =") ==
+            std::unexpected(wren::Failure::Compile),
+        "a source that does not compile");
   check(host.errors.size() == 1 && host.errors[0].starts_with("main:1 "),
         "is reported with its line");
-  check(!vm.interpret("main", "import \"none\""), "a module that is not there");
+  check(vm.interpret("main", "import \"none\"") ==
+            std::unexpected(wren::Failure::Runtime),
+        "a module that is not there");
 
   check(vm.call(type, vm.method("read()")), "a list is read");
   check(host.numbers == std::vector<std::optional<int>>{1, {}, 3, {}, {}, {}},
@@ -492,9 +504,9 @@ struct Memory
   size_t inUse = 0;
   int errors = 0;
 
-  static void* reallocate(void* memory, size_t size, void* userData)
+  static void* reallocate(void* memory, size_t size, void* host)
   {
-    Memory& self = *static_cast<Memory*>(userData);
+    Memory& self = *static_cast<Memory*>(host);
     if (memory != nullptr)
     {
       const auto found = self.sizes.find(memory);
@@ -590,28 +602,23 @@ class Heap {
 static void testHeap()
 {
   Memory memory;
-  WrenConfiguration config;
-  wrenInitConfiguration(&config);
-  config.reallocateFn = Memory::reallocate;
-  config.userData = &memory;
-  config.bindForeignClassFn = [](WrenVM*, const char*, const char*)
+  wren::Options options;
+  options.host = &memory;
+  options.reallocate = Memory::reallocate;
+  options.foreignClass = [](std::string_view, std::string_view)
   {
-    return WrenForeignClassMethods{
-        .allocate = [](WrenVM* vm)
-        {
-          *static_cast<int*>(wrenSetSlotNewForeign(vm, 0, 0, sizeof(int))) =
-              ++tokensMade;
-        },
+    return wren::ForeignClass{
+        .allocate = [](wren::Vm& vm) { vm.emplace<int>(0, 0, ++tokensMade); },
         .finalize = [](void* data)
         {
           if (*static_cast<int*>(data) > 0) tokensFinalized++;
         }};
   };
 
-  WrenVM* vm = wrenNewVM(&config);
-  const auto run = [vm](const char* source)
+  std::optional<wren::Vm> vm(std::in_place, options);
+  const auto run = [&vm](const char* source)
   {
-    return wrenInterpret(vm, "main", source) == WREN_RESULT_SUCCESS;
+    return vm->interpret("main", source);
   };
 
   check(run(kHeapScript), "a script for the heap");
@@ -625,13 +632,13 @@ static void testHeap()
   check(filled > before + 4'000'000, "they took memory");
 
   // A collection leaves as much as the next one is put off by.
-  check(memory.inUse < before + 2 * config.minHeapSize, "and gave it back");
+  check(memory.inUse < before + 2 * options.minHeapSize, "and gave it back");
 
   check(run("Heap.tokens()\nSystem.gc()"), "foreign objects");
   check(tokensMade == 200 && tokensFinalized == 200, "finalized once each");
 
   check(run("var Last = Heap.fill()"), "a heap to free at the end");
-  wrenFreeVM(vm);
+  vm.reset();
   check(memory.inUse == 0 && memory.sizes.empty(), "nothing is left");
   check(memory.errors == 0, "and nothing was freed twice");
 }

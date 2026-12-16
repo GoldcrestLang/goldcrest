@@ -4,19 +4,16 @@
 #include "wren.hpp"
 #include "../test.h"
 
-int callWrenCallRootRunTests(WrenVM* vm)
+int callWrenCallRootRunTests(wren::Vm& vm)
 {
   int exitCode = 0;
-  wrenEnsureSlots(vm, 1);
-  wrenGetVariable(vm, "./test/api/call_wren_call_root", "Test", 0);
-  WrenHandle* testClass = wrenGetSlotHandle(vm, 0);
+  const wren::Handle testClass =
+      vm.variable("./test/api/call_wren_call_root", "Test");
 
-  WrenHandle* run = wrenMakeCallHandle(vm, "run()");
+  const wren::Handle run = vm.method("run()");
 
-  wrenEnsureSlots(vm, 1);
-  wrenSetSlotHandle(vm, 0, testClass);
-  WrenInterpretResult result = wrenCall(vm, run);
-  if (result == WREN_RESULT_RUNTIME_ERROR)
+  const wren::Result result = vm.call(testClass, run);
+  if (!result && result.error() == wren::Failure::Runtime)
   {
     exitCode = WREN_EX_SOFTWARE;
   }
@@ -24,8 +21,5 @@ int callWrenCallRootRunTests(WrenVM* vm)
   {
     printf("Missing runtime error.\n");
   }
-
-  wrenReleaseHandle(vm, testClass);
-  wrenReleaseHandle(vm, run);
   return exitCode;
 }

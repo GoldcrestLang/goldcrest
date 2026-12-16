@@ -1,3 +1,3 @@
 #include "wren.hpp"
 
-WrenForeignMethodFn listsBindMethod(const char* signature);
+wren::ForeignMethod listsBindMethod(std::string_view signature);

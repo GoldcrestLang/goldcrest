@@ -34,22 +34,34 @@ up its memory by recursing.
   `>>=`, on variables, fields, setters and subscripts. `a += b` is `a = a + b`,
   except that what comes before the last name or subscript is evaluated once:
   `next().count += 1` calls `next()` once.
-- `WrenConfiguration.interruptFn`, for a host to stop a script that never
-  returns: the VM asks it every few thousand loop iterations and calls whether
-  the script may go on.
-- An API for C++ in `wren.hpp`, in the namespace `wren`: a `Vm` and its `Handle`s
-  free themselves, the callbacks are `std::function`s, and a C++ function becomes
-  a foreign method with `method<"name", function>()`, which checks the arguments
-  and converts them and the answer.
-- `wrenGetFrameCount()` and `wrenGetFrame()`, for a foreign method to find out
-  which lines called it; `Vm::frames()` in C++.
+- `Options::interrupt`, for a host to stop a script that never returns: the VM
+  asks it every few thousand loop iterations and calls whether the script may go
+  on, and tells it for how long that has been running.
+- A C++ function becomes a foreign method with `method<"name", function>()`, which
+  checks the arguments and converts them and the answer. `Options::bind()` takes a
+  table of those for a class.
+- `Vm::frames()`, for a foreign method to find out which lines called it.
 - A CMake build: `add_subdirectory()` gives the target `wren`.
 
 ### Changed
 
-- **Breaking:** the VM and its API are C++26, in one header: include `wren.hpp`,
-  without `extern "C"`, where it was `wren.h`. The functions in it are the same. A
-  program in C can no longer link to the VM.
+- **Breaking:** the VM and its API are C++26, and a program in C can no longer link
+  to it. The header is `wren.hpp`, where it was `wren.h`, and all in it is in the
+  namespace `wren`:
+  - A `Vm` is made from `Options` and frees itself. Its members are what the
+    `wren...()` functions were: `vm.interpret()` for `wrenInterpret()`,
+    `vm.ensureSlots()` for `wrenEnsureSlots()`.
+  - `vm.get<T>()`, `vm.set()` and `vm.holds<T>()` are for a slot of any type, where
+    there was a function for each. `set()` also makes a list of any range.
+  - `vm.call()` can be given the receiver and the arguments.
+  - A `Handle` releases itself.
+  - `interpret()` and `call()` return a `std::expected`, which the compiler warns
+    about if it is not looked at.
+  - `Options` has `std::function`s for the callbacks of `WrenConfiguration`. They
+    take `std::string_view`s, not the VM, and return what they found by value:
+    `load` and `resolve` a string, with nothing to free.
+  - The user data is the `host` in `Options`, and stays what it was set to.
+- A string with a zero byte in it is printed whole, not only up to there.
 - A map is iterated over in the order its keys were added, and so are its `keys`,
   its `values` and the attributes of a class. The order used to be arbitrary. A
   new value leaves the key in its place, a key removed and added again is the
@@ -72,8 +84,8 @@ up its memory by recursing.
 - Objects of up to 256 bytes are made in blocks of 16 KB, where each used to have
   an allocation of its own, and take 8 bytes less. Scripts that make many objects,
   like strings, instances, closures and fibers, take from three fifths to nine
-  tenths of the time, and so does collecting garbage. `reallocateFn` is asked for
-  the blocks. Foreign objects that are collected together are finalized in no
+  tenths of the time, and so does collecting garbage. `Options::reallocate` is asked
+  for the blocks. Foreign objects that are collected together are finalized in no
   particular order; it was the newest first.
 - A map whose keys are whole numbers in a row is several times faster when it is
   large: such keys have neighboring places in its hash table. Keys that have many
@@ -101,8 +113,8 @@ up its memory by recursing.
 - A closure that outlives its fiber read freed memory: when the fiber was never
   resumed, or aborted, and then collected, the variables the closure shares with
   it turned into whatever came next. The closure now keeps the fiber.
-- Crashes when garbage was collected at a bad moment: after `wrenEnsureSlots()`
-  and before the host filled the slots, at the first tokens of a source, while a
+- Crashes when garbage was collected at a bad moment: after the host asked for
+  slots and before it filled them, at the first tokens of a source, while a
   compiler was being set up, and in the attributes of a class or a method.
 - A module could be freed while its functions were still in use.
 - Strings spanning lines had `\r\n` in them in a file with Windows line ends.
