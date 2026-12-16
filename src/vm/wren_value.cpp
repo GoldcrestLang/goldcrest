@@ -348,8 +348,27 @@ static uint32_t hashBits(uint64_t hash)
 // Generates a hash code for [num].
 static uint32_t hashNumber(double num)
 {
+  // An integer is nearly its own hash code. Numbers in a row, which are the most
+  // common keys, get slots in a row: there are no collisions, and memory is read
+  // in order. See Probe for numbers that are less convenient.
+  if (num >= INT32_MIN && num <= INT32_MAX)
+  {
+    const int32_t integer = static_cast<int32_t>(num);
+    if (integer == num)
+    {
+      const uint32_t bits = static_cast<uint32_t>(integer);
+      return bits ^ (bits >> 16);
+    }
+  }
+
   // Hash the raw bits of the value.
   return hashBits(std::bit_cast<uint64_t>(num));
+}
+
+// Generates a hash code for [a] and [b] together.
+static uint32_t hashPair(double a, double b)
+{
+  return hashNumber(a) * 0x9e3779b1 + hashNumber(b);
 }
 
 // Generates a hash code for [object].
@@ -368,13 +387,13 @@ static uint32_t hashObject(Obj* object)
     case ObjType::Fn:
     {
       ObjFn* fn = static_cast<ObjFn*>(object);
-      return hashNumber(fn->arity) ^ hashNumber(fn->code.count);
+      return hashPair(fn->arity, fn->code.count);
     }
 
     case ObjType::Range:
     {
       ObjRange* range = static_cast<ObjRange*>(object);
-      return hashNumber(range->from) ^ hashNumber(range->to);
+      return hashPair(range->from, range->to);
     }
 
     case ObjType::String:
@@ -391,8 +410,34 @@ static uint32_t hashObject(Obj* object)
 static uint32_t hashValue(Value value)
 {
   // TODO: We'll probably want to randomize this at some point.
-  return value.isObj() ? hashObject(value.asObj()) : hashBits(value.bits());
+  if (value.isObj()) return hashObject(value.asObj());
+  return value.isNum() ? hashNumber(value.asNum()) : hashBits(value.bits());
 }
+
+// The slots to look for a key in, one after another.
+//
+// The next ones depend on all of the hash code and not only on the bits that the
+// first one is made of, so keys that begin at the same slot part soon. When the
+// bits are used up, what is left goes through every slot there is.
+class Probe
+{
+public:
+  Probe(uint32_t hash, uint32_t numSlots)
+    : slot_(hash), rest_(hash), mask_(numSlots - 1) {}
+
+  uint32_t slot() const { return slot_ & mask_; }
+
+  void next()
+  {
+    rest_ >>= 5;
+    slot_ = slot_ * 5 + rest_ + 1;
+  }
+
+private:
+  uint32_t slot_;
+  uint32_t rest_;
+  uint32_t mask_;
+};
 
 // The index of the entry of [key] in [map], or NO_ENTRY. When the map has a hash
 // table, [slot] becomes the key's slot: the one with that entry, or the empty
@@ -412,15 +457,16 @@ static uint32_t findEntry(const ObjMap* map, Value key, uint32_t* slot)
 
   // There always is an empty slot to stop at: the entries have less room than
   // there are slots.
-  const uint32_t mask = map->numSlots - 1;
-  *slot = hashValue(key) & mask;
-  while (map->slots[*slot] != ObjMap::NO_ENTRY &&
-         !wrenValuesEqual(map->entries[map->slots[*slot]].key, key))
+  Probe probe(hashValue(key), map->numSlots);
+  uint32_t index;
+  while ((index = map->slots[probe.slot()]) != ObjMap::NO_ENTRY &&
+         !wrenValuesEqual(map->entries[index].key, key))
   {
-    *slot = (*slot + 1) & mask;
+    probe.next();
   }
 
-  return map->slots[*slot];
+  *slot = probe.slot();
+  return index;
 }
 
 // Makes the arrays of [map] anew, without the entries that were removed and
@@ -454,9 +500,9 @@ static void rebuildMap(WrenVM* vm, ObjMap* map)
     if (numSlots > 0)
     {
       // The keys are all different, so any empty slot will do.
-      uint32_t slot = hashValue(entry.key) & (numSlots - 1);
-      while (slots[slot] != ObjMap::NO_ENTRY) slot = (slot + 1) & (numSlots - 1);
-      slots[slot] = used;
+      Probe probe(hashValue(entry.key), numSlots);
+      while (slots[probe.slot()] != ObjMap::NO_ENTRY) probe.next();
+      slots[probe.slot()] = used;
     }
 
     entries[used++] = entry;

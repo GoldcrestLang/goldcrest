@@ -75,6 +75,9 @@ up its memory by recursing.
   tenths of the time, and so does collecting garbage. `reallocateFn` is asked for
   the blocks. Foreign objects that are collected together are finalized in no
   particular order; it was the newest first.
+- A map whose keys are whole numbers in a row is several times faster when it is
+  large: such keys have neighboring places in its hash table. Keys that have many
+  low bits in common, like multiples of 1024, are as fast as any other.
 - Recursion without an end is the runtime error "Stack overflow.", at 65536
   calls in one fiber, where it used to take all the memory there is.
 - The stack trace of an error is cut to 20 calls from each end when it has more

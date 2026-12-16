@@ -196,7 +196,8 @@ public:
   Tag tag() const;
 
   // Whether this and [other] are strictly the same value. This is identity for
-  // object values, and value equality for unboxed values.
+  // object values, and having the same bits for unboxed values: not a number is the
+  // same as itself, and zero is not the same as negative zero.
   bool isSame(Value other) const;
 
   // A hash of an unboxed value: all its bits.
@@ -294,7 +295,7 @@ inline Value::Tag Value::tag() const { return tag_; }
 inline bool Value::isSame(Value other) const
 {
   if (type_ != other.type_) return false;
-  if (type_ == Type::Num) return num_ == other.num_;
+  if (type_ == Type::Num) return bits() == other.bits();
   if (type_ == Type::Obj) return obj_ == other.obj_;
   return tag_ == other.tag_;
 }
@@ -695,9 +696,9 @@ struct MapEntry
 // A hash table mapping keys to values, in the order the keys were added.
 //
 // The entries are in an array one after another as they came. The hash table
-// has the place of each in that array. It is as simple as they get: open
-// addressing with linear probing, and an empty slot is NO_ENTRY. A small map has
-// no hash table: its few entries are compared one by one.
+// has the place of each in that array. It uses open addressing, and an empty slot
+// is NO_ENTRY. A small map has no hash table: its few entries are compared one by
+// one.
 //
 // A removed entry stays where it is, with UNDEFINED_VAL for a key, and so does
 // its slot: a probe goes on past it, because the desired key may be found after

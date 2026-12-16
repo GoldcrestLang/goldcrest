@@ -19,9 +19,10 @@ enum Code : uint8_t
 // The methods that have an instruction of their own, in the order of those from
 // CODE_ADD on. They are the first symbols in the method table.
 //
-// Such an instruction does at once what the method does for numbers, lists and
-// ranges. That is safe, because a script cannot change those classes or inherit
-// from them. For anything else, and to report an error, it calls the method.
+// Such an instruction does at once what the method does for numbers, lists, maps
+// and ranges. That is safe, because a script cannot change those classes or
+// inherit from them. For anything else, and to report an error, it calls the
+// method.
 inline constexpr std::string_view DIRECT_METHODS[] = {
   "+(_)", "-(_)", "*(_)", "/(_)", "<(_)", ">(_)", "<=(_)", ">=(_)",
   "==(_)", "!=(_)", "[_]", "iterate(_)", "iteratorValue(_)"

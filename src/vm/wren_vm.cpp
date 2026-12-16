@@ -1185,6 +1185,14 @@ static WrenInterpretResult runInterpreter(WrenVM* vm, ObjFiber* fiber)
       goto listElement;
 
     CASE_CODE(SUBSCRIPT):
+      if (PEEK2().is<ObjMap>() && wrenMapIsValidKey(PEEK()))
+      {
+        const Value value = wrenMapGet(PEEK2().as<ObjMap>(), PEEK());
+        DROP();
+        PEEK() = value.isUndefined() ? NULL_VAL : value;
+        ip += 2;
+        DISPATCH();
+      }
     listElement:
     {
       if (!PEEK2().is<ObjList>()) goto callOne;
