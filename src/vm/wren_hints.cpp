@@ -138,7 +138,7 @@ Hint wrenMethodHint(WrenVM* vm, ObjClass* classObj, Value receiver,
   // What is wrong then is where the null came from.
   if (receiver.isNull()) return {};
 
-  int symbol = wrenSymbolTableFind(vm->methodNames, signature);
+  int symbol = vm->methodNames.find(signature);
   std::string_view name = nameOf(signature);
 
   // A function was expected, and no method called almost "call" makes it one.
@@ -163,7 +163,7 @@ Hint wrenMethodHint(WrenVM* vm, ObjClass* classObj, Value receiver,
   const ObjModule* module = frame.closure->fn->module;
   std::string_view rest = signature.substr(name.size());
   if (wrenIsLocalName(name) && (rest.empty() || rest == "=(_)") &&
-      wrenSymbolTableFind(module->variableNames, name) != -1 &&
+      module->variableNames.find(name) != -1 &&
       isThis(frame, receiver))
   {
     return Hint(" Methods see a variable of the module only if its name is "
@@ -230,7 +230,7 @@ static ObjModule* definingModule(const ObjClass* classObj, std::string_view name
 
       // An inherited method is from where the superclass is.
       ObjModule* module = method.as.closure->fn->module;
-      int symbol = wrenSymbolTableFind(module->variableNames, name);
+      int symbol = module->variableNames.find(name);
       if (symbol == -1) continue;
 
       Value value = module->variables[symbol];
@@ -251,7 +251,7 @@ Hint wrenVariableHint(WrenVM* vm, ObjModule* module, std::string_view name,
     if (entry.key.isUndefined()) continue;
 
     const ObjModule* other = entry.value.as<ObjModule>();
-    int symbol = wrenSymbolTableFind(other->variableNames, name);
+    int symbol = other->variableNames.find(name);
     if (symbol == -1 || !other->variables[symbol].is<ObjClass>()) continue;
 
     const ObjModule* owner =

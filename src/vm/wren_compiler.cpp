@@ -525,7 +525,7 @@ static int addConstant(Compiler* compiler, Value constant)
   // See if we already have a constant for the value. If so, reuse it.
   if (compiler->constants != nullptr)
   {
-    Value existing = wrenMapGet(compiler->constants, constant);
+    Value existing = compiler->constants->get(constant);
     if (existing.isNum()) return (int)existing.asNum();
   }
 
@@ -539,10 +539,9 @@ static int addConstant(Compiler* compiler, Value constant)
 
     if (compiler->constants == nullptr)
     {
-      compiler->constants = wrenNewMap(compiler->vm());
+      compiler->constants = ObjMap::create(compiler->vm());
     }
-    wrenMapSet(compiler->vm(), compiler->constants, constant,
-               Value(compiler->fn->constants.count - 1));
+    compiler->constants->set(constant, Value(compiler->fn->constants.count - 1));
   }
   else
   {
@@ -569,8 +568,8 @@ Compiler::Compiler(Parser* parser, Compiler* parent, bool isMethod)
   locals[0] = {isMethod ? "this" : "", -1, false};
 
   parser->vm->compiler = this;
-  attributes = wrenNewMap(parser->vm);
-  fn = wrenNewFunction(parser->vm, parser->module, numLocals);
+  attributes = ObjMap::create(parser->vm);
+  fn = ObjFn::create(parser->vm, parser->module, numLocals);
 }
 
 Compiler::~Compiler() { parser->vm->compiler = parent; }
@@ -822,7 +821,7 @@ static void readName(Parser* parser, TokenType type)
   auto keyword = std::ranges::find(keywords, name, &Keyword::identifier);
   if (keyword != std::end(keywords)) type = keyword->tokenType;
 
-  parser->next.value = wrenNewString(parser->vm, name);
+  parser->next.value = Value(ObjString::create(parser->vm, name));
   makeToken(parser, type);
 }
 
@@ -857,11 +856,11 @@ static void readUnicodeEscape(Parser* parser, ByteBuffer* string, int length)
   int value = readHexEscape(parser, length, "Unicode");
 
   // Grow the buffer enough for the encoded result.
-  int numBytes = wrenUtf8EncodeNumBytes(value);
+  int numBytes = utf8::encodedSize(value);
   if (numBytes != 0)
   {
     string->fill(0, numBytes);
-    wrenUtf8Encode(value, string->data + string->count - numBytes);
+    utf8::encode(value, string->data + string->count - numBytes);
   }
 }
 
@@ -936,8 +935,8 @@ static void readRawString(Parser* parser)
 
   count -= (offset > count) ? count : offset;
 
-  parser->next.value = wrenNewString(parser->vm,
-                                     textOf(string).substr(offset, count));
+  parser->next.value = Value(ObjString::create(
+      parser->vm, textOf(string).substr(offset, count)));
   makeToken(parser, TokenType::String);
 }
 
@@ -1012,7 +1011,7 @@ static void readString(Parser* parser)
     }
   }
 
-  parser->next.value = wrenNewString(parser->vm, textOf(string));
+  parser->next.value = Value(ObjString::create(parser->vm, textOf(string)));
   makeToken(parser, type);
 }
 
@@ -1391,9 +1390,7 @@ static int declareVariable(Compiler* compiler, const Token* token)
   if (compiler->scopeDepth == -1)
   {
     int line = -1;
-    int symbol = wrenDefineVariable(compiler->vm(),
-                                    compiler->parser->module,
-                                    token->text, NULL_VAL, &line);
+    int symbol = compiler->parser->module->define(token->text, NULL_VAL, &line);
 
     if (symbol == -1)
     {
@@ -1623,8 +1620,7 @@ static Variable resolveName(Compiler* compiler, std::string_view name)
   if (variable.index != -1) return variable;
 
   variable.scope = Scope::Module;
-  variable.index = wrenSymbolTableFind(compiler->parser->module->variableNames,
-                                       name);
+  variable.index = compiler->parser->module->variableNames.find(name);
   return variable;
 }
 
@@ -1651,7 +1647,7 @@ static ObjFn* endCompiler(Compiler* compiler, std::string_view debugName)
   // we can't rely on CODE_RETURN to tell us we're at the end.
   emitOp(compiler, CODE_END);
 
-  wrenFunctionBindName(compiler->vm(), compiler->fn, debugName);
+  compiler->fn->setName(debugName);
 
   // In the function that contains this one, load the resulting function object.
   if (compiler->parent != nullptr)
@@ -1976,7 +1972,7 @@ static void namedArguments(Compiler* compiler)
       error(compiler, "There is an argument with this name already.");
     }
     names.write(name);
-    emitConstant(compiler, wrenNewString(compiler->vm(), name));
+    emitConstant(compiler, Value(ObjString::create(compiler->vm(), name)));
 
     consume(compiler, TokenType::Colon, "Expect ':' after argument name.");
     ignoreNewlines(compiler);
@@ -2226,8 +2222,7 @@ static void loadThis(Compiler* compiler)
 // Pushes the value for a module-level variable implicitly imported from core.
 static void loadCoreVariable(Compiler* compiler, std::string_view name)
 {
-  int symbol = wrenSymbolTableFind(compiler->parser->module->variableNames,
-                                   name);
+  int symbol = compiler->parser->module->variableNames.find(name);
   ASSERT(symbol != -1, "Should have already defined core name.");
   emitShortArg(compiler, CODE_LOAD_MODULE_VAR, symbol);
 }
@@ -2359,8 +2354,7 @@ static void field(Compiler* compiler, bool canAssign)
   else
   {
     // Look up the field, or implicitly define it.
-    field = wrenSymbolTableEnsure(enclosingClass->fields,
-                                  compiler->parser->previous.text);
+    field = enclosingClass->fields.ensure(compiler->parser->previous.text);
 
     if (field >= MAX_FIELDS)
     {
@@ -2502,15 +2496,12 @@ static void name(Compiler* compiler, bool canAssign)
 
   // Otherwise, look for a module-level variable with the name.
   variable.scope = Scope::Module;
-  variable.index = wrenSymbolTableFind(compiler->parser->module->variableNames,
-                                       token.text);
+  variable.index = compiler->parser->module->variableNames.find(token.text);
   if (variable.index == -1)
   {
     // Implicitly define a module-level variable in
     // the hopes that we get a real definition later.
-    variable.index = wrenDeclareVariable(compiler->vm(),
-                                         compiler->parser->module,
-                                         token.text, token.line);
+    variable.index = compiler->parser->module->declare(token.text, token.line);
 
     if (variable.index == -2)
     {
@@ -3613,7 +3604,8 @@ static bool method(Compiler* compiler, Variable classVariable)
   if (isForeign)
   {
     // Define a constant for the signature.
-    emitConstant(compiler, wrenNewString(compiler->vm(), fullSignature));
+    emitConstant(compiler,
+                 Value(ObjString::create(compiler->vm(), fullSignature)));
 
     // We don't need the function we started compiling in the parameter list.
   }
@@ -3651,8 +3643,8 @@ static void classDefinition(Compiler* compiler, bool isForeign)
   classVariable.index = declareNamedVariable(compiler);
 
   // Create shared class name value
-  Value classNameString = wrenNewString(
-      compiler->vm(), compiler->parser->previous.text);
+  Value classNameString(ObjString::create(compiler->vm(),
+                                          compiler->parser->previous.text));
 
   // The constant below doesn't keep it alive if there is an equal one already.
   Root classNameRoot(compiler->vm(), classNameString);
@@ -3702,7 +3694,7 @@ static void classDefinition(Compiler* compiler, bool isForeign)
   // for the methods if needed.
   if (compiler->attributes->count > 0)
   {
-    classInfo.classAttributes = wrenNewMap(compiler->vm());
+    classInfo.classAttributes = ObjMap::create(compiler->vm());
   }
   copyAttributes(compiler, classInfo.classAttributes);
 
@@ -3787,7 +3779,7 @@ static void import(Compiler* compiler)
 
     // Define a string constant for the original variable name.
     int sourceVariableConstant = addConstant(compiler,
-          wrenNewString(compiler->vm(), sourceVariableToken.text));
+          Value(ObjString::create(compiler->vm(), sourceVariableToken.text)));
 
     // Store the symbol we care about for the variable
     int slot = -1;
@@ -4010,24 +4002,24 @@ void wrenBindMethodCode(ObjClass* classObj, ObjFn* fn)
 
 void wrenMarkCompiler(WrenVM* vm, Compiler* compiler)
 {
-  wrenGrayValue(vm, compiler->parser->current.value);
-  wrenGrayValue(vm, compiler->parser->previous.value);
-  wrenGrayValue(vm, compiler->parser->next.value);
+  vm->mark(compiler->parser->current.value);
+  vm->mark(compiler->parser->previous.value);
+  vm->mark(compiler->parser->next.value);
 
   // Walk up the parent chain to mark the outer compilers too. The VM only
   // tracks the innermost one.
   do
   {
-    wrenGrayObj(vm, compiler->fn);
-    wrenGrayObj(vm, compiler->constants);
-    wrenGrayObj(vm, compiler->attributes);
+    vm->mark(compiler->fn);
+    vm->mark(compiler->constants);
+    vm->mark(compiler->attributes);
 
     if (compiler->enclosingClass != nullptr)
     {
       const ClassInfo& classInfo = *compiler->enclosingClass;
-      wrenBlackenSymbolTable(vm, classInfo.fields);
-      wrenGrayObj(vm, classInfo.methodAttributes);
-      wrenGrayObj(vm, classInfo.classAttributes);
+      classInfo.fields.mark();
+      vm->mark(classInfo.methodAttributes);
+      vm->mark(classInfo.classAttributes);
     }
 
     compiler = compiler->parent;
@@ -4044,7 +4036,7 @@ static void disallowAttributes(Compiler* compiler)
   if (compiler->numAttributes > 0)
   {
     error(compiler, "Attributes can only specified before a class or a method");
-    wrenMapClear(compiler->attributes);
+    compiler->attributes->clear();
     compiler->numAttributes = 0;
   }
 }
@@ -4059,12 +4051,12 @@ static void addToAttributeGroup(Compiler* compiler,
   Root keyRoot(vm, key);
   Root valueRoot(vm, value);
 
-  Value groupMapValue = wrenMapGet(compiler->attributes, group);
+  Value groupMapValue = compiler->attributes->get(group);
   if(groupMapValue.isUndefined())
   {
-    groupMapValue = Value(wrenNewMap(vm));
+    groupMapValue = Value(ObjMap::create(vm));
     Root groupMapValueRoot(vm, groupMapValue);
-    wrenMapSet(vm, compiler->attributes, group, groupMapValue);
+    compiler->attributes->set(group, groupMapValue);
   }
 
   //we store them as a map per so we can maintain duplicate keys
@@ -4073,12 +4065,12 @@ static void addToAttributeGroup(Compiler* compiler,
 
   //var keyItems = group[key]
   //if(!keyItems) keyItems = group[key] = []
-  Value keyItemsValue = wrenMapGet(groupMap, key);
+  Value keyItemsValue = groupMap->get(key);
   if(keyItemsValue.isUndefined())
   {
-    keyItemsValue = Value(wrenNewList(vm, 0));
+    keyItemsValue = Value(ObjList::create(vm));
     Root keyItemsValueRoot(vm, keyItemsValue);
-    wrenMapSet(vm, groupMap, key, keyItemsValue);
+    groupMap->set(key, keyItemsValue);
   }
 
   //keyItems.add(value)
@@ -4178,18 +4170,16 @@ static void copyAttributes(Compiler* compiler, ObjMap* into)
   if(compiler->attributes->count == 0) return;
   if(into == nullptr) return;
 
-  WrenVM* vm = compiler->vm();
-
   // Note we copy the actual values as is since we'll take ownership
   // and clear the original map
   for(uint32_t attrIdx = 0; attrIdx < compiler->attributes->used; attrIdx++)
   {
     const MapEntry& attrEntry = compiler->attributes->entries[attrIdx];
     if(attrEntry.key.isUndefined()) continue;
-    wrenMapSet(vm, into, attrEntry.key, attrEntry.value);
+    into->set(attrEntry.key, attrEntry.value);
   }
 
-  wrenMapClear(compiler->attributes);
+  compiler->attributes->clear();
 }
 
 // Copy the current attributes stored in the compiler into the method specific
@@ -4205,19 +4195,19 @@ static void copyMethodAttributes(Compiler* compiler, bool isForeign,
   WrenVM* vm = compiler->vm();
 
   // Make a map for this method to copy into
-  ObjMap* methodAttr = wrenNewMap(vm);
+  ObjMap* methodAttr = ObjMap::create(vm);
   Root methodAttrRoot(vm, methodAttr);
   copyAttributes(compiler, methodAttr);
 
   if(compiler->enclosingClass->methodAttributes == nullptr) {
-    compiler->enclosingClass->methodAttributes = wrenNewMap(vm);
+    compiler->enclosingClass->methodAttributes = ObjMap::create(vm);
   }
 
   // Store the method attributes in the class map, by the name of the method
   // with 'foreign static ' in front as needed.
-  Value key = wrenConcatenate(vm, {isForeign ? "foreign " : "",
-                                   isStatic ? "static " : "", fullSignature});
+  Value key(ObjString::concatenate(vm, {isForeign ? "foreign " : "",
+                                        isStatic ? "static " : "",
+                                        fullSignature}));
   Root keyRoot(vm, key);
-  wrenMapSet(vm, compiler->enclosingClass->methodAttributes, key,
-             Value(methodAttr));
+  compiler->enclosingClass->methodAttributes->set(key, Value(methodAttr));
 }

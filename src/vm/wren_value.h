@@ -80,8 +80,14 @@ struct Obj
 
   explicit Obj(ObjType type) : type(type) {}
 
+  // Whether this and [other] are immutable objects of one type with the same data.
+  bool hasSameData(const Obj* other) const;
+
   Obj(const Obj&) = delete;
   Obj& operator=(const Obj&) = delete;
+
+  // Releases all memory this owns, but not that of the object itself: see Heap.
+  void destroy();
 };
 
 // An IEEE 754 double-precision float is a 64-bit value with bits laid out like:
@@ -179,6 +185,9 @@ public:
   bool isUndefined() const { return isTag(Tag::Undefined); }
   bool isBool() const { return isTrue() || isFalse(); }
 
+  // Whether a condition with this value does not hold.
+  bool isFalsy() const { return isFalse() || isNull(); }
+
   // Whether this is an object of the type [T], like ObjList.
   template <std::derived_from<Obj> T>
   bool is() const { return isObj() && asObj()->type == T::TYPE; }
@@ -199,6 +208,15 @@ public:
   // object values, and having the same bits for unboxed values: not a number is the
   // same as itself, and zero is not the same as negative zero.
   bool isSame(Value other) const;
+
+  // Whether this and [other] are equivalent. Immutable values (null, bools,
+  // numbers, ranges, and strings) are equal if they have the same data. All
+  // other values are equal if they are identical objects.
+  bool equals(Value other) const
+  {
+    return isSame(other) ||
+           (isObj() && other.isObj() && asObj()->hasSameData(other.asObj()));
+  }
 
   // A hash of an unboxed value: all its bits.
   uint64_t bits() const;
@@ -328,6 +346,9 @@ inline constexpr Value UNDEFINED_VAL{Value::Tag::Undefined};
 
 using ValueBuffer = Buffer<Value>;
 
+struct FormatArg;
+struct ObjList;
+
 // A heap-allocated string object.
 struct ObjString : Obj
 {
@@ -344,9 +365,73 @@ struct ObjString : Obj
 
   explicit ObjString(uint32_t length) : Obj(TYPE), length(length) {}
 
+  // Creates a new string and copies [text] into it.
+  static ObjString* create(WrenVM* vm, std::string_view text);
+
+  // Creates a new string from all the [parts], one after another.
+  static ObjString* concatenate(WrenVM* vm,
+                                std::initializer_list<std::string_view> parts);
+
+  // Creates a new string from the [strings], with [separator] between them.
+  static ObjString* join(WrenVM* vm, const ObjList* strings,
+                         std::string_view separator);
+
+  // Creates a new string from [format] with each "{}" in it replaced by the next
+  // of [args]. The values among them have to be strings.
+  //
+  // This is a very restricted flavor of formatting, intended only for internal
+  // use by the VM.
+  static ObjString* format(WrenVM* vm, std::string_view format,
+                           std::initializer_list<FormatArg> args);
+
+  template <typename... Args>
+  static ObjString* format(WrenVM* vm, std::string_view format, Args... args);
+
+  // Creates a new string by taking a range of characters from [source]. The
+  // range starts at [start], contains [count] bytes, and increments by [step].
+  static ObjString* fromRange(WrenVM* vm, ObjString* source, int start,
+                              uint32_t count, int step);
+
+  // Creates the string representation of [number].
+  static ObjString* fromNumber(WrenVM* vm, double number);
+
+  // Creates a new string containing the UTF-8 encoding of [codePoint].
+  static ObjString* fromCodePoint(WrenVM* vm, int codePoint);
+
+  // Creates a new string of one [byte].
+  static ObjString* fromByte(WrenVM* vm, uint8_t byte);
+
+  // The hash code of a string with this [text].
+  static uint32_t hashOf(std::string_view text);
+
   std::string_view text() const { return {value, length}; }
   uint8_t* bytes() { return reinterpret_cast<uint8_t*>(value); }
+
+  // Creates a new string containing the code point that starts at byte [index].
+  // If [index] points into the middle of a UTF-8 sequence, that is the one byte.
+  ObjString* codePointAt(WrenVM* vm, uint32_t index);
+
+  // Searches for the first occurence of [needle] from [start] on and returns its
+  // zero-based offset. Returns `UINT32_MAX` if there is none.
+  uint32_t find(const ObjString* needle, uint32_t start) const;
 };
+
+// What a "{}" of ObjString::format() may stand for.
+struct FormatArg
+{
+  std::string_view text;
+
+  FormatArg(const char* text) : text(text) {}
+  FormatArg(std::string_view text) : text(text) {}
+  FormatArg(const ObjString* string) : text(string->text()) {}
+  FormatArg(Value string) : text(string.as<ObjString>()->text()) {}
+};
+
+template <typename... Args>
+ObjString* ObjString::format(WrenVM* vm, std::string_view format, Args... args)
+{
+  return ObjString::format(vm, format, {FormatArg(args)...});
+}
 
 // The dynamically allocated data structure for a variable that has been used
 // by a closure. Whenever a function accesses a variable declared in an
@@ -385,6 +470,9 @@ struct ObjUpvalue : Obj
 
   ObjUpvalue(ObjFiber* fiber, Value* value)
     : Obj(TYPE), value(value), fiber(fiber) {}
+
+  // Creates a new open upvalue pointing to [value] on the stack of [fiber].
+  static ObjUpvalue* create(WrenVM* vm, ObjFiber* fiber, Value* value);
 };
 
 // The type of a primitive function.
@@ -432,6 +520,31 @@ struct ObjModule : Obj
 
   ObjModule(WrenVM* vm, ObjString* name)
     : Obj(TYPE), variables(vm), variableNames(vm), name(name) {}
+
+  static ObjModule* create(WrenVM* vm, ObjString* name);
+
+  // The value of the variable called [name], which has to exist.
+  Value variable(std::string_view name) const
+  {
+    return variables[variableNames.find(name)];
+  }
+
+  // Adds a new implicitly declared top-level variable named [name] based on a
+  // use site occurring on [line].
+  //
+  // Does not check to see if a variable with that name is already declared or
+  // defined. Returns the symbol for the new variable or -2 if there are too many
+  // variables defined.
+  int declare(std::string_view name, int line);
+
+  // Adds a new top-level variable named [name], and optionally populates [line]
+  // with the line of the implicit first use (it can be nullptr).
+  //
+  // Returns the symbol for the new variable, -1 if a variable with the given
+  // name is already defined, or -2 if there are too many variables defined.
+  // Returns -3 if this is a top-level lowercase variable (localname) that was
+  // used before being defined.
+  int define(std::string_view name, Value value, int* line = nullptr);
 };
 
 // A function object. It wraps and owns the bytecode and other debug information
@@ -468,6 +581,12 @@ struct ObjFn : Obj
   ObjFn(WrenVM* vm, ObjModule* module, int maxSlots, VmPtr<FnDebug> debug)
     : Obj(TYPE), code(vm), constants(vm), module(module), maxSlots(maxSlots),
       debug(std::move(debug)) {}
+
+  // Creates a new empty function. Before being used, it must have code,
+  // constants, etc. added to it.
+  static ObjFn* create(WrenVM* vm, ObjModule* module, int maxSlots);
+
+  void setName(std::string_view name);
 };
 
 // An instance of a first-class function and the environment it has closed over.
@@ -483,6 +602,10 @@ struct ObjClosure : Obj
   ObjUpvalue* upvalues[FLEXIBLE_ARRAY];
 
   explicit ObjClosure(ObjFn* fn) : Obj(TYPE), fn(fn) {}
+
+  // Creates a new closure that invokes [fn]. Allocates room for its upvalues,
+  // but assumes outside code will populate it.
+  static ObjClosure* create(WrenVM* vm, ObjFn* fn);
 };
 
 struct CallFrame
@@ -566,6 +689,10 @@ struct ObjFiber : Obj
       frames(std::move(frames)), stackCapacity(stackCapacity),
       frameCapacity(frameCapacity) {}
 
+  // Creates a new fiber that will invoke [closure], or nothing yet if that is
+  // nullptr.
+  static ObjFiber* create(WrenVM* vm, ObjClosure* closure);
+
   bool hasError() const { return !error.isNull(); }
 
   // The number of values on the stack.
@@ -573,6 +700,40 @@ struct ObjFiber : Obj
 
   // The innermost call.
   CallFrame& topFrame() { return frames[numFrames - 1]; }
+
+  // Ensures the stack has at least [needed] slots.
+  void ensureStack(int needed)
+  {
+    if (stackCapacity < needed) growStack(needed);
+  }
+
+  // Adds a new [CallFrame] invoking [closure] whose stack starts at
+  // [stackStart].
+  void pushFrame(ObjClosure* closure, Value* stackStart)
+  {
+    // The caller should have ensured we already have enough capacity.
+    ASSERT(frameCapacity > numFrames, "No memory for call frame.");
+
+    frames[numFrames++] = {closure->fn->code.data, closure, stackStart};
+  }
+
+  // Pushes [closure] onto the callstack to invoke it. Expects [numArgs]
+  // arguments (including the receiver) to be on the top of the stack already.
+  void call(ObjClosure* closure, int numArgs)
+  {
+    if (numFrames == frameCapacity) growFrames();
+    ensureStack(stackSize() + closure->fn->maxSlots);
+
+    pushFrame(closure, stackTop - numArgs);
+  }
+
+private:
+  // Makes room for more calls.
+  void growFrames();
+
+  // Makes the stack larger, with at least [needed] slots. It moves, and so does
+  // what points into it.
+  void growStack(int needed);
 };
 
 enum class MethodType
@@ -650,6 +811,21 @@ struct ObjClass : Obj
 
   ObjClass(WrenVM* vm, int numFields, ObjString* name)
     : Obj(TYPE), numFields(numFields), methods(vm), name(name) {}
+
+  // Creates a new "raw" class. It has no metaclass or superclass whatsoever.
+  // This is only used for bootstrapping the initial Object and Class classes,
+  // which are a little special.
+  static ObjClass* createRaw(WrenVM* vm, int numFields, ObjString* name);
+
+  // Creates a new class as well as its associated metaclass.
+  static ObjClass* create(WrenVM* vm, ObjClass* superclass, int numFields,
+                          ObjString* name);
+
+  // Makes [superclass] the superclass of this, which inherits its methods. This
+  // should be called before any methods are defined on this class.
+  void bindSuperclass(ObjClass* superclass);
+
+  void bindMethod(int symbol, Method method);
 };
 
 struct ObjForeign : Obj
@@ -663,6 +839,10 @@ struct ObjForeign : Obj
   uint8_t data[FLEXIBLE_ARRAY];
 
   explicit ObjForeign(WrenFinalizerFn finalize) : Obj(TYPE), finalize(finalize) {}
+
+  // Creates a new object of the given [classObj] with [size] bytes of data, all
+  // zero.
+  static ObjForeign* create(WrenVM* vm, ObjClass* classObj, size_t size);
 };
 
 struct ObjInstance : Obj
@@ -672,6 +852,9 @@ struct ObjInstance : Obj
   Value fields[FLEXIBLE_ARRAY];
 
   ObjInstance() : Obj(TYPE) {}
+
+  // Creates a new instance of the given [classObj].
+  static ObjInstance* create(WrenVM* vm, ObjClass* classObj);
 };
 
 struct ObjList : Obj
@@ -682,6 +865,69 @@ struct ObjList : Obj
   ValueBuffer elements;
 
   explicit ObjList(WrenVM* vm) : Obj(TYPE), elements(vm) {}
+
+  // Creates a new list with [numElements] elements (which are left
+  // uninitialized.)
+  static ObjList* create(WrenVM* vm, uint32_t numElements = 0);
+
+  // Inserts [value] at [index], shifting down the other elements.
+  void insert(uint32_t index, Value value);
+
+  // Removes and returns the element at [index].
+  Value removeAt(uint32_t index);
+
+  // Searches for [value], returns the index or -1 if not found.
+  int indexOf(Value value) const;
+
+  // [index] as an index in a list of [count] elements, or -1 if it is not an
+  // integer from 0 up to that.
+  static int indexFrom(Value index, int count)
+  {
+    if (!index.isNum()) return -1;
+
+    const double number = index.asNum();
+    if (!(number >= 0 && number < count)) return -1;
+
+    const int integer = static_cast<int>(number);
+    return integer == number ? integer : -1;
+  }
+};
+
+struct ObjRange : Obj
+{
+  static constexpr ObjType TYPE = ObjType::Range;
+
+  // The beginning of the range.
+  double from;
+
+  // The end of the range. May be greater or less than [from].
+  double to;
+
+  // True if [to] is included in the range.
+  bool isInclusive;
+
+  ObjRange(double from, double to, bool isInclusive)
+    : Obj(TYPE), from(from), to(to), isInclusive(isInclusive) {}
+
+  static ObjRange* create(WrenVM* vm, double from, double to, bool isInclusive);
+
+  // The first number of the range and the one after [iterator], which are its
+  // iterators too, or false when there is none.
+  Value iterate() const
+  {
+    if (from == to && !isInclusive) return FALSE_VAL;
+    return Value(from);
+  }
+  Value iterate(double iterator) const
+  {
+    if (from == to && !isInclusive) return FALSE_VAL;
+
+    // Iterate towards [to] from [from].
+    const double next = from < to ? iterator + 1 : iterator - 1;
+    const bool isPast = from < to ? next > to : next < to;
+    if (isPast || (!isInclusive && next == to)) return FALSE_VAL;
+    return Value(next);
+  }
 };
 
 struct MapEntry
@@ -740,244 +986,36 @@ struct ObjMap : Obj
 
   explicit ObjMap(WrenVM* vm)
     : Obj(TYPE), entries(nullptr, {vm}), slots(nullptr, {vm}) {}
+
+  // Creates a new empty map.
+  static ObjMap* create(WrenVM* vm);
+
+  // Whether [key] may be one: an immutable value or a class. See validateKey() for
+  // a runtime error.
+  static bool isValidKey(Value key);
+
+  // Looks up [key]. If found, returns the value. Otherwise, returns
+  // `UNDEFINED_VAL`.
+  Value get(Value key) const;
+
+  // Associates [key] with [value].
+  void set(Value key, Value value);
+
+  // Removes [key], if present. Returns the value for the key if found or
+  // `NULL_VAL` otherwise.
+  Value remove(Value key);
+
+  void clear();
+
+private:
+  // The index of the entry of [key], or NO_ENTRY. When the map has a hash table,
+  // [slot] becomes the key's slot: the one with that entry, or the empty one
+  // where it belongs.
+  uint32_t findEntry(Value key, uint32_t* slot) const;
+
+  // Makes the arrays anew, without the entries that were removed and with room
+  // for about twice as many as are left.
+  void rebuild();
 };
-
-struct ObjRange : Obj
-{
-  static constexpr ObjType TYPE = ObjType::Range;
-
-  // The beginning of the range.
-  double from;
-
-  // The end of the range. May be greater or less than [from].
-  double to;
-
-  // True if [to] is included in the range.
-  bool isInclusive;
-
-  ObjRange(double from, double to, bool isInclusive)
-    : Obj(TYPE), from(from), to(to), isInclusive(isInclusive) {}
-
-  // The first number of the range and the one after [iterator], which are its
-  // iterators too, or false when there is none.
-  Value iterate() const
-  {
-    if (from == to && !isInclusive) return FALSE_VAL;
-    return Value(from);
-  }
-  Value iterate(double iterator) const
-  {
-    if (from == to && !isInclusive) return FALSE_VAL;
-
-    // Iterate towards [to] from [from].
-    const double next = from < to ? iterator + 1 : iterator - 1;
-    const bool isPast = from < to ? next > to : next < to;
-    if (isPast || (!isInclusive && next == to)) return FALSE_VAL;
-    return Value(next);
-  }
-};
-
-// Creates a new "raw" class. It has no metaclass or superclass whatsoever.
-// This is only used for bootstrapping the initial Object and Class classes,
-// which are a little special.
-ObjClass* wrenNewSingleClass(WrenVM* vm, int numFields, ObjString* name);
-
-// Makes [superclass] the superclass of [subclass], and causes subclass to
-// inherit its methods. This should be called before any methods are defined
-// on subclass.
-void wrenBindSuperclass(ObjClass* subclass, ObjClass* superclass);
-
-// Creates a new class object as well as its associated metaclass.
-ObjClass* wrenNewClass(WrenVM* vm, ObjClass* superclass, int numFields,
-                       ObjString* name);
-
-void wrenBindMethod(ObjClass* classObj, int symbol, Method method);
-
-// Creates a new closure object that invokes [fn]. Allocates room for its
-// upvalues, but assumes outside code will populate it.
-ObjClosure* wrenNewClosure(WrenVM* vm, ObjFn* fn);
-
-// Creates a new fiber object that will invoke [closure].
-ObjFiber* wrenNewFiber(WrenVM* vm, ObjClosure* closure);
-
-// Adds a new [CallFrame] to [fiber] invoking [closure] whose stack starts at
-// [stackStart].
-inline void wrenAppendCallFrame(ObjFiber* fiber, ObjClosure* closure,
-                                Value* stackStart)
-{
-  // The caller should have ensured we already have enough capacity.
-  ASSERT(fiber->frameCapacity > fiber->numFrames, "No memory for call frame.");
-
-  fiber->frames[fiber->numFrames++] = {closure->fn->code.data, closure,
-                                       stackStart};
-}
-
-// Ensures [fiber]'s stack has at least [needed] slots.
-void wrenEnsureStack(WrenVM* vm, ObjFiber* fiber, int needed);
-
-ObjForeign* wrenNewForeign(WrenVM* vm, ObjClass* classObj, size_t size);
-
-// Creates a new empty function. Before being used, it must have code,
-// constants, etc. added to it.
-ObjFn* wrenNewFunction(WrenVM* vm, ObjModule* module, int maxSlots);
-
-void wrenFunctionBindName(WrenVM* vm, ObjFn* fn, std::string_view name);
-
-// Creates a new instance of the given [classObj].
-Value wrenNewInstance(WrenVM* vm, ObjClass* classObj);
-
-// Creates a new list with [numElements] elements (which are left
-// uninitialized.)
-ObjList* wrenNewList(WrenVM* vm, uint32_t numElements);
-
-// [index] as an index in a list of [count] elements, or -1 if it is not an integer
-// from 0 up to that.
-inline int wrenListIndex(Value index, int count)
-{
-  if (!index.isNum()) return -1;
-
-  const double number = index.asNum();
-  if (!(number >= 0 && number < count)) return -1;
-
-  const int integer = static_cast<int>(number);
-  return integer == number ? integer : -1;
-}
-
-// Inserts [value] in [list] at [index], shifting down the other elements.
-void wrenListInsert(WrenVM* vm, ObjList* list, Value value, uint32_t index);
-
-// Removes and returns the item at [index] from [list].
-Value wrenListRemoveAt(WrenVM* vm, ObjList* list, uint32_t index);
-
-// Searches for [value] in [list], returns the index or -1 if not found.
-int wrenListIndexOf(const ObjList* list, Value value);
-
-// Creates a new empty map.
-ObjMap* wrenNewMap(WrenVM* vm);
-
-// Validates that [arg] is a valid object for use as a map key. Returns true if
-// it is and returns false otherwise. Use validateKey usually, for a runtime error.
-// This separation exists to aid the API in surfacing errors to the developer as well.
-bool wrenMapIsValidKey(Value arg);
-
-// Looks up [key] in [map]. If found, returns the value. Otherwise, returns
-// `UNDEFINED_VAL`.
-Value wrenMapGet(const ObjMap* map, Value key);
-
-// Associates [key] with [value] in [map].
-void wrenMapSet(WrenVM* vm, ObjMap* map, Value key, Value value);
-
-void wrenMapClear(ObjMap* map);
-
-// Removes [key] from [map], if present. Returns the value for the key if found
-// or `NULL_VAL` otherwise.
-Value wrenMapRemoveKey(ObjMap* map, Value key);
-
-// Creates a new module.
-ObjModule* wrenNewModule(WrenVM* vm, ObjString* name);
-
-// Creates a new range from [from] to [to].
-Value wrenNewRange(WrenVM* vm, double from, double to, bool isInclusive);
-
-// The hash code of a string with this [text].
-uint32_t wrenHashText(std::string_view text);
-
-// Creates a new string object and copies [text] into it.
-Value wrenNewString(WrenVM* vm, std::string_view text);
-
-// Creates a new string from the [strings], with [separator] between them.
-Value wrenJoinStrings(WrenVM* vm, const ObjList* strings,
-                      std::string_view separator);
-
-// Creates a new string from all the [parts], one after another.
-Value wrenConcatenate(WrenVM* vm,
-                      std::initializer_list<std::string_view> parts);
-
-// Creates a new string object by taking a range of characters from [source].
-// The range starts at [start], contains [count] bytes, and increments by
-// [step].
-Value wrenNewStringFromRange(WrenVM* vm, ObjString* source, int start,
-                             uint32_t count, int step);
-
-// Produces a string representation of [value].
-Value wrenNumToString(WrenVM* vm, double value);
-
-// What a "{}" of wrenStringFormat() may stand for.
-struct FormatArg
-{
-  std::string_view text;
-
-  FormatArg(const char* text) : text(text) {}
-  FormatArg(std::string_view text) : text(text) {}
-  FormatArg(const ObjString* string) : text(string->text()) {}
-  FormatArg(Value string) : text(string.as<ObjString>()->text()) {}
-};
-
-// Creates a new string from [format] with each "{}" in it replaced by the next
-// of [args]. The values among them have to be strings.
-//
-// This is a very restricted flavor of formatting, intended only for internal
-// use by the VM.
-Value wrenStringFormat(WrenVM* vm, std::string_view format,
-                       std::initializer_list<FormatArg> args);
-
-template <typename... Args>
-Value wrenStringFormat(WrenVM* vm, std::string_view format, Args... args)
-{
-  return wrenStringFormat(vm, format, {FormatArg(args)...});
-}
-
-// Creates a new string containing the UTF-8 encoding of [value].
-Value wrenStringFromCodePoint(WrenVM* vm, int value);
-
-// Creates a new string from the integer representation of a byte
-Value wrenStringFromByte(WrenVM* vm, uint8_t value);
-
-// Creates a new string containing the code point in [string] starting at byte
-// [index]. If [index] points into the middle of a UTF-8 sequence, returns an
-// empty string.
-Value wrenStringCodePointAt(WrenVM* vm, ObjString* string, uint32_t index);
-
-// Search for the first occurence of [needle] within [haystack] and returns its
-// zero-based offset. Returns `UINT32_MAX` if [haystack] does not contain
-// [needle].
-uint32_t wrenStringFind(const ObjString* haystack, const ObjString* needle,
-                        uint32_t startIndex);
-
-// Creates a new open upvalue pointing to [value] on the stack.
-ObjUpvalue* wrenNewUpvalue(WrenVM* vm, ObjFiber* fiber, Value* value);
-
-// Mark [obj] as reachable and still in use. This should only be called
-// during the sweep phase of a garbage collection.
-void wrenGrayObj(WrenVM* vm, Obj* obj);
-
-// Mark [value] as reachable and still in use. This should only be called
-// during the sweep phase of a garbage collection.
-void wrenGrayValue(WrenVM* vm, Value value);
-
-// Mark the values in [buffer] as reachable and still in use. This should only
-// be called during the sweep phase of a garbage collection.
-void wrenGrayBuffer(WrenVM* vm, const ValueBuffer& buffer);
-
-// Processes every object in the gray stack until all reachable objects have
-// been marked. After that, all objects are either white (freeable) or black
-// (in use and fully traversed).
-void wrenBlackenObjects(WrenVM* vm);
-
-// Releases all memory owned by [obj], but not that of [obj] itself: see Heap.
-void wrenDestroyObj(WrenVM* vm, Obj* obj);
-
-// Returns the class of [value].
-//
-// Unlike wrenGetClassInline in wren_vm.h, this is not inlined. Inlining helps
-// performance (significantly) in some cases, but degrades it in others. The
-// ones used by the implementation were chosen to give the best results in the
-// benchmarks.
-ObjClass* wrenGetClass(WrenVM* vm, Value value);
-
-// Returns true if [a] and [b] are equivalent. Immutable values (null, bools,
-// numbers, ranges, and strings) are equal if they have the same data. All
-// other values are equal if they are identical objects.
-bool wrenValuesEqual(Value a, Value b);
 
 #endif

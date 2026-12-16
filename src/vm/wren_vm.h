@@ -54,7 +54,7 @@ public:
   Root& operator=(const Root&) = delete;
 
 private:
-  friend void wrenCollectGarbage(WrenVM* vm);
+  friend struct WrenVM;
 
   WrenVM* vm_;
   Obj* object_;
@@ -145,15 +145,56 @@ struct WrenVM
   ~WrenVM();
 
   // The symbol of the method called [name], a new one if need be.
-  int methodSymbol(std::string_view name)
-  {
-    return wrenSymbolTableEnsure(methodNames, name);
-  }
-};
+  int methodSymbol(std::string_view name) { return methodNames.ensure(name); }
 
-// Counts [newBytes] about to be allocated, and collects garbage first if it is
-// time to.
-void wrenCountBytes(WrenVM* vm, size_t newBytes);
+  // Returns the class of [value]. It is critical that this be inlined.
+  ObjClass* classOf(Value value) const
+  {
+    if (value.isNum()) return numClass;
+    if (value.isObj()) return value.asObj()->classObj;
+
+    switch (value.tag())
+    {
+      case Value::Tag::False:     return boolClass;
+      case Value::Tag::NaN:       return numClass;
+      case Value::Tag::Null:      return nullClass;
+      case Value::Tag::True:      return boolClass;
+      case Value::Tag::Undefined: UNREACHABLE();
+    }
+
+    UNREACHABLE();
+    return nullptr;
+  }
+
+  // Creates a new [WrenHandle] for [value].
+  WrenHandle* makeHandle(Value value);
+
+  // Compiles [source] in the context of [module] and wraps it in a closure that
+  // can execute it.
+  //
+  // Returns nullptr if a compile error occurred.
+  ObjClosure* compileSource(const char* module, const char* source,
+                            bool isExpression, bool printErrors);
+
+  // Counts [newBytes] about to be allocated, and collects garbage first if it is
+  // time to.
+  void countBytes(size_t newBytes);
+
+  void collectGarbage();
+
+  // Mark an object, a value or all the values in a buffer as reachable and still
+  // in use. This should only be called during the mark phase of a garbage
+  // collection.
+  void mark(Obj* obj);
+  void mark(Value value);
+  void mark(const ValueBuffer& buffer);
+
+private:
+  // Processes every object in the gray stack until all reachable objects have
+  // been marked. After that, all objects are either white (freeable) or black
+  // (in use and fully traversed).
+  void markReachable();
+};
 
 // A generic allocation function that handles all explicit memory management.
 // It's used like so:
@@ -173,64 +214,6 @@ void wrenCountBytes(WrenVM* vm, size_t newBytes);
 //   [oldSize] will be zero. It should return nullptr.
 void* wrenReallocate(WrenVM* vm, void* memory, size_t oldSize, size_t newSize);
 
-// Creates a new [WrenHandle] for [value].
-WrenHandle* wrenMakeHandle(WrenVM* vm, Value value);
-
-// Compile [source] in the context of [module] and wrap in a fiber that can
-// execute it.
-//
-// Returns nullptr if a compile error occurred.
-ObjClosure* wrenCompileSource(WrenVM* vm, const char* module,
-                              const char* source, bool isExpression,
-                              bool printErrors);
-
-// Looks up a variable from a previously-loaded module.
-//
-// Aborts the current fiber if the module or variable could not be found.
-Value wrenGetModuleVariable(WrenVM* vm, Value moduleName, Value variableName);
-
-// Returns the value of the module-level variable named [name] in the main
-// module.
-Value wrenFindVariable(const ObjModule* module, std::string_view name);
-
-// Adds a new implicitly declared top-level variable named [name] to [module]
-// based on a use site occurring on [line].
-//
-// Does not check to see if a variable with that name is already declared or
-// defined. Returns the symbol for the new variable or -2 if there are too many
-// variables defined.
-int wrenDeclareVariable(WrenVM* vm, ObjModule* module, std::string_view name,
-                        int line);
-
-// Adds a new top-level variable named [name] to [module], and optionally
-// populates line with the line of the implicit first use (line can be nullptr).
-//
-// Returns the symbol for the new variable, -1 if a variable with the given name
-// is already defined, or -2 if there are too many variables defined.
-// Returns -3 if this is a top-level lowercase variable (localname) that was
-// used before being defined.
-int wrenDefineVariable(WrenVM* vm, ObjModule* module, std::string_view name,
-                       Value value, int* line = nullptr);
-
-// Pushes [closure] onto [fiber]'s callstack to invoke it. Expects [numArgs]
-// arguments (including the receiver) to be on the top of the stack already.
-inline void wrenCallFunction(WrenVM* vm, ObjFiber* fiber, ObjClosure* closure,
-                             int numArgs)
-{
-  // Grow the call frame array if needed.
-  if (fiber->numFrames + 1 > fiber->frameCapacity)
-  {
-    int max = fiber->frameCapacity * 2;
-    resizeVmArray(fiber->frames, fiber->frameCapacity, max);
-    fiber->frameCapacity = max;
-  }
-
-  // Grow the stack if needed.
-  wrenEnsureStack(vm, fiber, fiber->stackSize() + closure->fn->maxSlots);
-
-  wrenAppendCallFrame(fiber, closure, fiber->stackTop - numArgs);
-}
-
 inline Root::Root(WrenVM* vm, Obj* object)
   : vm_(vm), object_(object), outer_(vm->roots)
 {
@@ -242,39 +225,11 @@ inline Root::Root(WrenVM* vm, Value value)
 
 inline Root::~Root() { vm_->roots = outer_; }
 
-// Returns the class of [value].
-//
-// Defined here instead of in wren_value.h because it's critical that this be
-// inlined. That means it must be defined in the header, but the wren_value.h
-// header doesn't have a full definitely of WrenVM yet.
-inline ObjClass* wrenGetClassInline(WrenVM* vm, Value value)
-{
-  if (value.isNum()) return vm->numClass;
-  if (value.isObj()) return value.asObj()->classObj;
-
-  switch (value.tag())
-  {
-    case Value::Tag::False:     return vm->boolClass;
-    case Value::Tag::NaN:       return vm->numClass;
-    case Value::Tag::Null:      return vm->nullClass;
-    case Value::Tag::True:      return vm->boolClass;
-    case Value::Tag::Undefined: UNREACHABLE();
-  }
-
-  UNREACHABLE();
-  return nullptr;
-}
-
 // Returns `true` if [name] is a local variable name (starts with a lowercase
 // letter).
 inline bool wrenIsLocalName(std::string_view name)
 {
   return !name.empty() && name[0] >= 'a' && name[0] <= 'z';
-}
-
-inline bool wrenIsFalsyValue(Value value)
-{
-  return value.isFalse() || value.isNull();
 }
 
 #endif

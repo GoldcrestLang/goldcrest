@@ -1,6 +1,7 @@
 #ifndef wren_utils_h
 #define wren_utils_h
 
+#include <bit>
 #include <memory>
 #include <new>
 #include <string_view>
@@ -18,9 +19,6 @@ struct ObjString;
 
 // Defined in wren_vm.cpp: see wren_vm.h.
 void* wrenReallocate(WrenVM* vm, void* memory, size_t oldSize, size_t newSize);
-
-// Returns the smallest power of two that is equal to or greater than [n].
-int wrenPowerOf2Ceil(int n);
 
 // Something allocated by the VM's allocator, with one owner that destroys it and
 // gives the memory back.
@@ -127,7 +125,10 @@ struct Buffer
   // Appends [times] copies of [value].
   void fill(T value, int times)
   {
-    if (capacity < count + times) setCapacity(wrenPowerOf2Ceil(count + times));
+    if (capacity < count + times)
+    {
+      setCapacity(std::bit_ceil(static_cast<unsigned>(count + times)));
+    }
     for (int i = 0; i < times; i++) data[count++] = value;
   }
 
@@ -138,54 +139,63 @@ using ByteBuffer = Buffer<uint8_t>;
 using IntBuffer = Buffer<int>;
 
 // The names of methods, variables or fields. The index of a name is its symbol.
-// Nothing but wrenSymbolTableAdd() may add one.
-struct SymbolTable : Buffer<ObjString*>
+class SymbolTable : private Buffer<ObjString*>
 {
+public:
   using Buffer::Buffer;
+
+  using Buffer::begin;
+  using Buffer::count;
+  using Buffer::end;
+  using Buffer::operator[];
+
+  // Adds [name], which must not be there yet, and returns its symbol.
+  int add(std::string_view name);
+
+  // Returns the symbol of [name], which is added if need be.
+  int ensure(std::string_view name);
+
+  // Returns the symbol of [name], or -1 if there is none.
+  int find(std::string_view name) const;
+
+  // Marks the names as still in use: see WrenVM::mark().
+  void mark() const;
+
+private:
+  // Puts [symbol] in the hash table.
+  void addSlot(int symbol);
 
   // A hash table of the symbols, with -1 in the empty slots: open addressing with
   // linear probing. A table of few names has none, they are compared one by one.
-  IntBuffer slots{vm};
+  IntBuffer slots_{vm};
 };
 
-// Adds name to the symbol table. Returns the index of it in the table.
-int wrenSymbolTableAdd(SymbolTable& symbols, std::string_view name);
+namespace utf8
+{
 
-// Adds name to the symbol table. Returns the index of it in the table. Will
-// use an existing symbol if already present.
-int wrenSymbolTableEnsure(SymbolTable& symbols, std::string_view name);
-
-// Looks up name in the symbol table. Returns its index if found or -1 if not.
-int wrenSymbolTableFind(const SymbolTable& symbols, std::string_view name);
-
-void wrenBlackenSymbolTable(WrenVM* vm, const SymbolTable& symbols);
-
-// Returns the number of bytes needed to encode [value] in UTF-8.
+// Returns the number of bytes needed to encode [codePoint].
 //
-// Returns 0 if [value] is too large to encode.
-int wrenUtf8EncodeNumBytes(int value);
+// Returns 0 if [codePoint] is too large to encode.
+int encodedSize(int codePoint);
 
-// Encodes value as a series of bytes in [bytes], which is assumed to be large
-// enough to hold the encoded result.
+// Encodes [codePoint] as a series of bytes in [bytes], which is assumed to be
+// large enough to hold the encoded result.
 //
 // Returns the number of written bytes.
-int wrenUtf8Encode(int value, uint8_t* bytes);
+int encode(int codePoint, uint8_t* bytes);
 
-// Decodes the UTF-8 sequence starting at [bytes] (which has max [length]),
-// returning the code point.
+// Decodes the sequence starting at [bytes] (which has max [length]), returning
+// the code point.
 //
 // Returns -1 if the bytes are not a valid UTF-8 sequence.
-int wrenUtf8Decode(const uint8_t* bytes, uint32_t length);
+int decode(const uint8_t* bytes, uint32_t length);
 
-// Returns the number of bytes in the UTF-8 sequence starting with [byte].
+// Returns the number of bytes in the sequence starting with [byte].
 //
 // If the character at that index is not the beginning of a UTF-8 sequence,
 // returns 0.
-int wrenUtf8DecodeNumBytes(uint8_t byte);
+int sequenceSize(uint8_t byte);
 
-// Validates that [value] is within `[0, count)`. Also allows
-// negative indices which map backwards from the end. Returns the valid positive
-// index value. If invalid, returns `UINT32_MAX`.
-uint32_t wrenValidateIndex(uint32_t count, int64_t value);
+}  // namespace utf8
 
 #endif

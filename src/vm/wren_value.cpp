@@ -37,7 +37,7 @@ static T* newObj(WrenVM* vm, ObjClass* classObj, size_t extraBytes,
                  Args&&... args)
 {
   const size_t size = sizeof(T) + extraBytes;
-  wrenCountBytes(vm, size);
+  vm->countBytes(size);
   void* memory = vm->heap.allocate(size);
   T* object = new (memory) T(std::forward<Args>(args)...);
   object->classObj = classObj;
@@ -66,21 +66,21 @@ static void visit(Obj* obj, Function function)
   }
 }
 
-ObjClass* wrenNewSingleClass(WrenVM* vm, int numFields, ObjString* name)
+ObjClass* ObjClass::createRaw(WrenVM* vm, int numFields, ObjString* name)
 {
   return newObj<ObjClass>(vm, nullptr, 0, vm, numFields, name);
 }
 
-void wrenBindSuperclass(ObjClass* subclass, ObjClass* superclass)
+void ObjClass::bindSuperclass(ObjClass* superclass)
 {
   ASSERT(superclass != nullptr, "Must have superclass.");
 
-  subclass->superclass = superclass;
+  this->superclass = superclass;
 
   // Include the superclass in the total number of fields.
-  if (subclass->numFields != -1)
+  if (numFields != -1)
   {
-    subclass->numFields += superclass->numFields;
+    numFields += superclass->numFields;
   }
   else
   {
@@ -91,22 +91,21 @@ void wrenBindSuperclass(ObjClass* subclass, ObjClass* superclass)
   // Inherit methods from its superclass.
   for (int i = 0; i < superclass->methods.count; i++)
   {
-    wrenBindMethod(subclass, i, superclass->methods[i]);
+    bindMethod(i, superclass->methods[i]);
   }
 }
 
-ObjClass* wrenNewClass(WrenVM* vm, ObjClass* superclass, int numFields,
-                       ObjString* name)
+ObjClass* ObjClass::create(WrenVM* vm, ObjClass* superclass, int numFields,
+                           ObjString* name)
 {
   // Nothing else may hold the superclass: it can be what a call returned.
   Root superclassRoot(vm, superclass);
 
   // Create the metaclass.
-  Value metaclassName = wrenStringFormat(vm, "{} metaclass", name);
+  ObjString* metaclassName = ObjString::format(vm, "{} metaclass", name);
   Root metaclassNameRoot(vm, metaclassName);
 
-  ObjClass* metaclass = wrenNewSingleClass(vm, 0,
-                                           metaclassName.as<ObjString>());
+  ObjClass* metaclass = createRaw(vm, 0, metaclassName);
   metaclass->classObj = vm->classClass;
 
   // Make sure the metaclass isn't collected when we allocate the class.
@@ -114,24 +113,22 @@ ObjClass* wrenNewClass(WrenVM* vm, ObjClass* superclass, int numFields,
 
   // Metaclasses always inherit Class and do not parallel the non-metaclass
   // hierarchy.
-  wrenBindSuperclass(metaclass, vm->classClass);
+  metaclass->bindSuperclass(vm->classClass);
 
-  ObjClass* classObj = wrenNewSingleClass(vm, numFields, name);
+  ObjClass* classObj = createRaw(vm, numFields, name);
 
   // Make sure the class isn't collected while the inherited methods are being
   // bound.
   Root classRoot(vm, classObj);
 
   classObj->classObj = metaclass;
-  wrenBindSuperclass(classObj, superclass);
+  classObj->bindSuperclass(superclass);
 
   return classObj;
 }
 
-void wrenBindMethod(ObjClass* classObj, int symbol, Method method)
+void ObjClass::bindMethod(int symbol, Method method)
 {
-  MethodBuffer& methods = classObj->methods;
-
   // Make sure the buffer is big enough to contain the symbol's index.
   if (symbol >= methods.count)
   {
@@ -141,7 +138,7 @@ void wrenBindMethod(ObjClass* classObj, int symbol, Method method)
   methods[symbol] = method;
 }
 
-ObjClosure* wrenNewClosure(WrenVM* vm, ObjFn* fn)
+ObjClosure* ObjClosure::create(WrenVM* vm, ObjFn* fn)
 {
   ObjClosure* closure = newObj<ObjClosure>(
       vm, vm->fnClass, sizeof(ObjUpvalue*) * fn->numUpvalues, fn);
@@ -153,7 +150,7 @@ ObjClosure* wrenNewClosure(WrenVM* vm, ObjFn* fn)
   return closure;
 }
 
-ObjFiber* wrenNewFiber(WrenVM* vm, ObjClosure* closure)
+ObjFiber* ObjFiber::create(WrenVM* vm, ObjClosure* closure)
 {
   // Allocate the arrays before the fiber in case it triggers a GC.
   auto frames = makeVmArray<CallFrame>(vm, INITIAL_CALL_FRAMES);
@@ -162,7 +159,8 @@ ObjFiber* wrenNewFiber(WrenVM* vm, ObjClosure* closure)
   // assumes all functions have.
   int stackCapacity = closure == nullptr
       ? 1
-      : wrenPowerOf2Ceil(closure->fn->maxSlots + 1);
+      : static_cast<int>(
+            std::bit_ceil(static_cast<unsigned>(closure->fn->maxSlots + 1)));
   auto stack = makeVmArray<Value>(vm, stackCapacity);
 
   ObjFiber* fiber = newObj<ObjFiber>(vm, vm->fiberClass, 0, std::move(stack),
@@ -172,7 +170,7 @@ ObjFiber* wrenNewFiber(WrenVM* vm, ObjClosure* closure)
   if (closure != nullptr)
   {
     // Initialize the first call frame.
-    wrenAppendCallFrame(fiber, closure, fiber->stack.get());
+    fiber->pushFrame(closure, fiber->stack.get());
 
     // The first slot always holds the closure.
     *fiber->stackTop++ = Value(closure);
@@ -181,50 +179,57 @@ ObjFiber* wrenNewFiber(WrenVM* vm, ObjClosure* closure)
   return fiber;
 }
 
-void wrenEnsureStack(WrenVM* vm, ObjFiber* fiber, int needed)
+void ObjFiber::growFrames()
 {
-  if (fiber->stackCapacity >= needed) return;
+  const int capacity = frameCapacity * 2;
+  resizeVmArray(frames, frameCapacity, capacity);
+  frameCapacity = capacity;
+}
 
-  int capacity = wrenPowerOf2Ceil(needed);
+void ObjFiber::growStack(int needed)
+{
+  const int capacity = static_cast<int>(
+      std::bit_ceil(static_cast<unsigned>(needed)));
 
-  Value* oldStack = fiber->stack.get();
-  resizeVmArray(fiber->stack, fiber->stackCapacity, capacity);
-  fiber->stackCapacity = capacity;
+  Value* oldStart = stack.get();
+  resizeVmArray(stack, stackCapacity, capacity);
+  stackCapacity = capacity;
 
   // If the reallocation moves the stack, then we need to recalculate every
   // pointer that points into the old stack to into the same relative distance
   // in the new stack. We have to be a little careful about how these are
   // calculated because pointer subtraction is only well-defined within a
   // single array, hence the slightly redundant-looking arithmetic below.
-  Value* stack = fiber->stack.get();
-  if (stack != oldStack)
+  Value* start = stack.get();
+  if (start != oldStart)
   {
-    // Top of the stack.
-    if (vm->apiStack >= oldStack && vm->apiStack <= fiber->stackTop)
+    // The slots of the API.
+    WrenVM* vm = stack.get_deleter().vm;
+    if (vm->apiStack >= oldStart && vm->apiStack <= stackTop)
     {
-      vm->apiStack = stack + (vm->apiStack - oldStack);
+      vm->apiStack = start + (vm->apiStack - oldStart);
     }
 
     // Stack pointer for each call frame.
-    for (int i = 0; i < fiber->numFrames; i++)
+    for (int i = 0; i < numFrames; i++)
     {
-      CallFrame& frame = fiber->frames[i];
-      frame.stackStart = stack + (frame.stackStart - oldStack);
+      CallFrame& frame = frames[i];
+      frame.stackStart = start + (frame.stackStart - oldStart);
     }
 
     // Open upvalues.
-    for (ObjUpvalue* upvalue = fiber->openUpvalues;
+    for (ObjUpvalue* upvalue = openUpvalues;
          upvalue != nullptr;
          upvalue = upvalue->nextOpen)
     {
-      upvalue->value = stack + (upvalue->value - oldStack);
+      upvalue->value = start + (upvalue->value - oldStart);
     }
 
-    fiber->stackTop = stack + (fiber->stackTop - oldStack);
+    stackTop = start + (stackTop - oldStart);
   }
 }
 
-ObjForeign* wrenNewForeign(WrenVM* vm, ObjClass* classObj, size_t size)
+ObjForeign* ObjForeign::create(WrenVM* vm, ObjClass* classObj, size_t size)
 {
   ObjForeign* object = newObj<ObjForeign>(vm, classObj, size,
                                           classObj->foreign.finalize);
@@ -234,22 +239,22 @@ ObjForeign* wrenNewForeign(WrenVM* vm, ObjClass* classObj, size_t size)
   return object;
 }
 
-ObjFn* wrenNewFunction(WrenVM* vm, ObjModule* module, int maxSlots)
+ObjFn* ObjFn::create(WrenVM* vm, ObjModule* module, int maxSlots)
 {
   auto debug = makeVmPtr<FnDebug>(vm, vm);
   return newObj<ObjFn>(vm, vm->fnClass, 0, vm, module, maxSlots,
                        std::move(debug));
 }
 
-void wrenFunctionBindName(WrenVM* vm, ObjFn* fn, std::string_view name)
+void ObjFn::setName(std::string_view name)
 {
-  auto copy = makeVmArray<char>(vm, name.size() + 1);
+  auto copy = makeVmArray<char>(code.vm, name.size() + 1);
   name.copy(copy.get(), name.size());
   copy[name.size()] = '\0';
-  fn->debug->name = std::move(copy);
+  debug->name = std::move(copy);
 }
 
-Value wrenNewInstance(WrenVM* vm, ObjClass* classObj)
+ObjInstance* ObjInstance::create(WrenVM* vm, ObjClass* classObj)
 {
   ObjInstance* instance = newObj<ObjInstance>(
       vm, classObj, sizeof(Value) * classObj->numFields);
@@ -260,10 +265,10 @@ Value wrenNewInstance(WrenVM* vm, ObjClass* classObj)
     instance->fields[i] = NULL_VAL;
   }
 
-  return Value(instance);
+  return instance;
 }
 
-ObjList* wrenNewList(WrenVM* vm, uint32_t numElements)
+ObjList* ObjList::create(WrenVM* vm, uint32_t numElements)
 {
   ObjList* list = newObj<ObjList>(vm, vm->listClass, 0, vm);
   if (numElements > 0)
@@ -277,56 +282,56 @@ ObjList* wrenNewList(WrenVM* vm, uint32_t numElements)
   return list;
 }
 
-void wrenListInsert(WrenVM* vm, ObjList* list, Value value, uint32_t index)
+void ObjList::insert(uint32_t index, Value value)
 {
-  Root valueRoot(vm, value);
+  Root valueRoot(elements.vm, value);
 
   // Add a slot at the end of the list.
-  list->elements.write(NULL_VAL);
+  elements.write(NULL_VAL);
 
   // Shift the existing elements down.
-  for (uint32_t i = list->elements.count - 1; i > index; i--)
+  for (uint32_t i = elements.count - 1; i > index; i--)
   {
-    list->elements[i] = list->elements[i - 1];
+    elements[i] = elements[i - 1];
   }
 
   // Store the new element.
-  list->elements[index] = value;
+  elements[index] = value;
 }
 
-int wrenListIndexOf(const ObjList* list, Value value)
+int ObjList::indexOf(Value value) const
 {
-  for (int i = 0; i < list->elements.count; i++)
+  for (int i = 0; i < elements.count; i++)
   {
-    if (wrenValuesEqual(list->elements[i], value)) return i;
+    if (elements[i].equals(value)) return i;
   }
 
   return -1;
 }
 
-Value wrenListRemoveAt(WrenVM* vm, ObjList* list, uint32_t index)
+Value ObjList::removeAt(uint32_t index)
 {
-  Value removed = list->elements[index];
+  Value removed = elements[index];
 
-  Root removedRoot(vm, removed);
+  Root removedRoot(elements.vm, removed);
 
   // Shift items up.
-  for (int i = index; i < list->elements.count - 1; i++)
+  for (int i = index; i < elements.count - 1; i++)
   {
-    list->elements[i] = list->elements[i + 1];
+    elements[i] = elements[i + 1];
   }
 
   // If we have too much excess capacity, shrink it.
-  if (list->elements.capacity / GROW_FACTOR >= list->elements.count)
+  if (elements.capacity / GROW_FACTOR >= elements.count)
   {
-    list->elements.setCapacity(list->elements.capacity / GROW_FACTOR);
+    elements.setCapacity(elements.capacity / GROW_FACTOR);
   }
 
-  list->elements.count--;
+  elements.count--;
   return removed;
 }
 
-ObjMap* wrenNewMap(WrenVM* vm)
+ObjMap* ObjMap::create(WrenVM* vm)
 {
   return newObj<ObjMap>(vm, vm->mapClass, 0, vm);
 }
@@ -439,28 +444,31 @@ private:
   uint32_t mask_;
 };
 
-// The index of the entry of [key] in [map], or NO_ENTRY. When the map has a hash
-// table, [slot] becomes the key's slot: the one with that entry, or the empty
-// one where it belongs.
-static uint32_t findEntry(const ObjMap* map, Value key, uint32_t* slot)
+bool ObjMap::isValidKey(Value key)
+{
+  return !key.isObj() || key.is<ObjClass>() || key.is<ObjRange>() ||
+         key.is<ObjString>();
+}
+
+uint32_t ObjMap::findEntry(Value key, uint32_t* slot) const
 {
   // The key of a removed entry is equal to none.
-  if (map->numSlots == 0)
+  if (numSlots == 0)
   {
-    for (uint32_t i = map->first; i < map->used; i++)
+    for (uint32_t i = first; i < used; i++)
     {
-      if (wrenValuesEqual(map->entries[i].key, key)) return i;
+      if (entries[i].key.equals(key)) return i;
     }
 
-    return ObjMap::NO_ENTRY;
+    return NO_ENTRY;
   }
 
   // There always is an empty slot to stop at: the entries have less room than
   // there are slots.
-  Probe probe(hashValue(key), map->numSlots);
+  Probe probe(hashValue(key), numSlots);
   uint32_t index;
-  while ((index = map->slots[probe.slot()]) != ObjMap::NO_ENTRY &&
-         !wrenValuesEqual(map->entries[index].key, key))
+  while ((index = slots[probe.slot()]) != NO_ENTRY &&
+         !entries[index].key.equals(key))
   {
     probe.next();
   }
@@ -469,128 +477,128 @@ static uint32_t findEntry(const ObjMap* map, Value key, uint32_t* slot)
   return index;
 }
 
-// Makes the arrays of [map] anew, without the entries that were removed and
-// with room for about twice as many as are left.
-static void rebuildMap(WrenVM* vm, ObjMap* map)
+void ObjMap::rebuild()
 {
-  uint32_t room = SMALL_MAP_ROOM;
-  uint32_t numSlots = 0;
-  if (map->count * GROW_FACTOR > room)
+  WrenVM* vm = entries.get_deleter().vm;
+
+  uint32_t newRoom = SMALL_MAP_ROOM;
+  uint32_t newNumSlots = 0;
+  if (count * GROW_FACTOR > newRoom)
   {
     // Three quarters of the slots get an entry at most. Fewer would take more
     // memory, but reduce collisions which makes lookup faster.
-    numSlots = std::bit_ceil(map->count * GROW_FACTOR / 3 * 4);
-    room = numSlots / 4 * 3;
+    newNumSlots = std::bit_ceil(count * GROW_FACTOR / 3 * 4);
+    newRoom = newNumSlots / 4 * 3;
   }
 
-  auto entries = makeVmArray<MapEntry>(vm, room);
-  VmArray<uint32_t> slots(nullptr, {vm});
-  if (numSlots > 0)
+  auto newEntries = makeVmArray<MapEntry>(vm, newRoom);
+  VmArray<uint32_t> newSlots(nullptr, {vm});
+  if (newNumSlots > 0)
   {
-    slots = makeVmArray<uint32_t>(vm, numSlots);
-    std::fill_n(slots.get(), numSlots, ObjMap::NO_ENTRY);
+    newSlots = makeVmArray<uint32_t>(vm, newNumSlots);
+    std::fill_n(newSlots.get(), newNumSlots, NO_ENTRY);
   }
 
-  uint32_t used = 0;
-  for (uint32_t i = map->first; i < map->used; i++)
+  uint32_t newUsed = 0;
+  for (uint32_t i = first; i < used; i++)
   {
-    const MapEntry& entry = map->entries[i];
+    const MapEntry& entry = entries[i];
     if (entry.key.isUndefined()) continue;
 
-    if (numSlots > 0)
+    if (newNumSlots > 0)
     {
       // The keys are all different, so any empty slot will do.
-      Probe probe(hashValue(entry.key), numSlots);
-      while (slots[probe.slot()] != ObjMap::NO_ENTRY) probe.next();
-      slots[probe.slot()] = used;
+      Probe probe(hashValue(entry.key), newNumSlots);
+      while (newSlots[probe.slot()] != NO_ENTRY) probe.next();
+      newSlots[probe.slot()] = newUsed;
     }
 
-    entries[used++] = entry;
+    newEntries[newUsed++] = entry;
   }
 
-  map->entries = std::move(entries);
-  map->slots = std::move(slots);
-  map->room = room;
-  map->numSlots = numSlots;
-  map->used = used;
-  map->first = 0;
+  entries = std::move(newEntries);
+  slots = std::move(newSlots);
+  room = newRoom;
+  numSlots = newNumSlots;
+  used = newUsed;
+  first = 0;
 }
 
-Value wrenMapGet(const ObjMap* map, Value key)
+Value ObjMap::get(Value key) const
 {
   uint32_t slot = 0;
-  const uint32_t index = findEntry(map, key, &slot);
-  return index != ObjMap::NO_ENTRY ? map->entries[index].value : UNDEFINED_VAL;
+  const uint32_t index = findEntry(key, &slot);
+  return index != NO_ENTRY ? entries[index].value : UNDEFINED_VAL;
 }
 
-void wrenMapSet(WrenVM* vm, ObjMap* map, Value key, Value value)
+void ObjMap::set(Value key, Value value)
 {
   uint32_t slot = 0;
-  const uint32_t index = findEntry(map, key, &slot);
-  if (index != ObjMap::NO_ENTRY)
+  const uint32_t index = findEntry(key, &slot);
+  if (index != NO_ENTRY)
   {
     // Already present, so just replace the value.
-    map->entries[index].value = value;
+    entries[index].value = value;
     return;
   }
 
   // Make room first if there is none, or if there is far too much of it.
-  if (map->used == map->room ||
-      (map->numSlots > 0 && map->count < map->room / 8))
+  if (used == room ||
+      (numSlots > 0 && count < room / 8))
   {
-    rebuildMap(vm, map);
-    findEntry(map, key, &slot);
+    rebuild();
+    findEntry(key, &slot);
   }
 
-  if (map->numSlots > 0) map->slots[slot] = map->used;
-  map->entries[map->used++] = {key, value};
-  map->count++;
+  if (numSlots > 0) slots[slot] = used;
+  entries[used++] = {key, value};
+  count++;
 }
 
-void wrenMapClear(ObjMap* map)
+void ObjMap::clear()
 {
-  map->entries.reset();
-  map->slots.reset();
-  map->room = 0;
-  map->numSlots = 0;
-  map->count = 0;
-  map->used = 0;
-  map->first = 0;
+  entries.reset();
+  slots.reset();
+  room = 0;
+  numSlots = 0;
+  count = 0;
+  used = 0;
+  first = 0;
 }
 
-Value wrenMapRemoveKey(ObjMap* map, Value key)
+Value ObjMap::remove(Value key)
 {
   uint32_t slot = 0;
-  const uint32_t index = findEntry(map, key, &slot);
-  if (index == ObjMap::NO_ENTRY) return NULL_VAL;
+  const uint32_t index = findEntry(key, &slot);
+  if (index == NO_ENTRY) return NULL_VAL;
 
-  const Value value = map->entries[index].value;
-  map->entries[index] = {UNDEFINED_VAL, NULL_VAL};
-  map->count--;
+  const Value value = entries[index].value;
+  entries[index] = {UNDEFINED_VAL, NULL_VAL};
+  count--;
 
-  if (map->count == 0)
+  if (count == 0)
   {
     // Removed the last item, so free the arrays.
-    wrenMapClear(map);
+    clear();
     return value;
   }
 
   // A map that is emptied from its beginning, as a queue is, would otherwise be
   // slower and slower to iterate over.
-  while (map->entries[map->first].key.isUndefined()) map->first++;
+  while (entries[first].key.isUndefined()) first++;
 
   return value;
 }
 
-ObjModule* wrenNewModule(WrenVM* vm, ObjString* name)
+ObjModule* ObjModule::create(WrenVM* vm, ObjString* name)
 {
   // Modules are never used as first-class objects, so don't need a class.
   return newObj<ObjModule>(vm, nullptr, 0, vm, name);
 }
 
-Value wrenNewRange(WrenVM* vm, double from, double to, bool isInclusive)
+ObjRange* ObjRange::create(WrenVM* vm, double from, double to, bool isInclusive)
 {
-  return Value(newObj<ObjRange>(vm, vm->rangeClass, 0, from, to, isInclusive));
+  return newObj<ObjRange>(vm, vm->rangeClass, 0, from, to, isInclusive);
 }
 
 // Creates a new string object with a null-terminated buffer large enough to
@@ -606,7 +614,7 @@ static ObjString* allocateString(WrenVM* vm, size_t length)
   return string;
 }
 
-uint32_t wrenHashText(std::string_view text)
+uint32_t ObjString::hashOf(std::string_view text)
 {
   // FNV-1a hash. See: http://www.isthe.com/chongo/tech/comp/fnv/
   uint32_t hash = 2166136261u;
@@ -626,16 +634,16 @@ uint32_t wrenHashText(std::string_view text)
 // the bytes), we allow this here.
 static void hashString(ObjString* string)
 {
-  string->hash = wrenHashText(string->text());
+  string->hash = ObjString::hashOf(string->text());
 }
 
-Value wrenNewString(WrenVM* vm, std::string_view text)
+ObjString* ObjString::create(WrenVM* vm, std::string_view text)
 {
-  return wrenConcatenate(vm, {text});
+  return concatenate(vm, {text});
 }
 
-Value wrenConcatenate(WrenVM* vm,
-                      std::initializer_list<std::string_view> parts)
+ObjString* ObjString::concatenate(WrenVM* vm,
+                                  std::initializer_list<std::string_view> parts)
 {
   size_t length = 0;
   for (std::string_view part : parts) length += part.size();
@@ -646,13 +654,13 @@ Value wrenConcatenate(WrenVM* vm,
   for (std::string_view part : parts) end += part.copy(end, part.size());
 
   hashString(string);
-  return Value(string);
+  return string;
 }
 
-Value wrenJoinStrings(WrenVM* vm, const ObjList* strings,
-                      std::string_view separator)
+ObjString* ObjString::join(WrenVM* vm, const ObjList* strings,
+                           std::string_view separator)
 {
-  if (strings->elements.count == 0) return wrenNewString(vm, "");
+  if (strings->elements.count == 0) return create(vm, "");
 
   size_t length = separator.size() * (strings->elements.count - 1);
   for (Value string : strings->elements) length += string.as<ObjString>()->length;
@@ -669,17 +677,17 @@ Value wrenJoinStrings(WrenVM* vm, const ObjList* strings,
   }
 
   hashString(joined);
-  return Value(joined);
+  return joined;
 }
 
-Value wrenNewStringFromRange(WrenVM* vm, ObjString* source, int start,
-                             uint32_t count, int step)
+ObjString* ObjString::fromRange(WrenVM* vm, ObjString* source, int start,
+                                uint32_t count, int step)
 {
   uint8_t* from = source->bytes();
   int length = 0;
   for (uint32_t i = 0; i < count; i++)
   {
-    length += wrenUtf8DecodeNumBytes(from[start + i * step]);
+    length += utf8::sequenceSize(from[start + i * step]);
   }
 
   ObjString* result = allocateString(vm, length);
@@ -688,27 +696,27 @@ Value wrenNewStringFromRange(WrenVM* vm, ObjString* source, int start,
   for (uint32_t i = 0; i < count; i++)
   {
     int index = start + i * step;
-    int codePoint = wrenUtf8Decode(from + index, source->length - index);
+    int codePoint = utf8::decode(from + index, source->length - index);
 
     if (codePoint != -1)
     {
-      to += wrenUtf8Encode(codePoint, to);
+      to += utf8::encode(codePoint, to);
     }
   }
 
   hashString(result);
-  return Value(result);
+  return result;
 }
 
-Value wrenNumToString(WrenVM* vm, double value)
+ObjString* ObjString::fromNumber(WrenVM* vm, double number)
 {
   // Edge case: If the value is NaN or infinity, different versions of libc
   // produce different outputs (some will format it signed and some won't). To
   // get reliable output, handle it ourselves.
-  if (std::isnan(value)) return wrenNewString(vm, "nan");
-  if (std::isinf(value))
+  if (std::isnan(number)) return create(vm, "nan");
+  if (std::isinf(number))
   {
-    return wrenNewString(vm, value > 0.0 ? "infinity" : "-infinity");
+    return create(vm, number > 0.0 ? "infinity" : "-infinity");
   }
 
   // This is large enough to hold any double converted to a string using
@@ -728,34 +736,33 @@ Value wrenNumToString(WrenVM* vm, double value)
   // + 1 char for "\0"
   // = 24
   char buffer[24];
-  int length = snprintf(buffer, sizeof(buffer), "%.14g", value);
-  return wrenNewString(vm, {buffer, static_cast<size_t>(length)});
+  int length = snprintf(buffer, sizeof(buffer), "%.14g", number);
+  return create(vm, {buffer, static_cast<size_t>(length)});
 }
 
-Value wrenStringFromCodePoint(WrenVM* vm, int value)
+ObjString* ObjString::fromCodePoint(WrenVM* vm, int codePoint)
 {
-  int length = wrenUtf8EncodeNumBytes(value);
+  int length = utf8::encodedSize(codePoint);
   ASSERT(length != 0, "Value out of range.");
 
   ObjString* string = allocateString(vm, length);
 
-  wrenUtf8Encode(value, string->bytes());
+  utf8::encode(codePoint, string->bytes());
   hashString(string);
 
-  return Value(string);
+  return string;
 }
 
-Value wrenStringFromByte(WrenVM *vm, uint8_t value)
+ObjString* ObjString::fromByte(WrenVM* vm, uint8_t byte)
 {
-  int length = 1;
-  ObjString* string = allocateString(vm, length);
-  string->value[0] = value;
+  ObjString* string = allocateString(vm, 1);
+  string->value[0] = byte;
   hashString(string);
-  return Value(string);
+  return string;
 }
 
-Value wrenStringFormat(WrenVM* vm, std::string_view format,
-                       std::initializer_list<FormatArg> args)
+ObjString* ObjString::format(WrenVM* vm, std::string_view format,
+                             std::initializer_list<FormatArg> args)
 {
   // Calculate the length of the result string. Do this up front so we can
   // create the final string with a single allocation.
@@ -777,42 +784,40 @@ Value wrenStringFormat(WrenVM* vm, std::string_view format,
   format.copy(end, format.size());
 
   hashString(string);
-  return Value(string);
+  return string;
 }
 
-Value wrenStringCodePointAt(WrenVM* vm, ObjString* string, uint32_t index)
+ObjString* ObjString::codePointAt(WrenVM* vm, uint32_t index)
 {
-  ASSERT(index < string->length, "Index out of bounds.");
+  ASSERT(index < length, "Index out of bounds.");
 
-  int codePoint = wrenUtf8Decode(string->bytes() + index,
-                                 string->length - index);
+  int codePoint = utf8::decode(bytes() + index, length - index);
   if (codePoint == -1)
   {
     // If it isn't a valid UTF-8 sequence, treat it as a single raw byte.
-    return wrenNewString(vm, {string->value + index, 1});
+    return create(vm, {value + index, 1});
   }
 
-  return wrenStringFromCodePoint(vm, codePoint);
+  return fromCodePoint(vm, codePoint);
 }
 
 // Uses the Boyer-Moore-Horspool string matching algorithm.
-uint32_t wrenStringFind(const ObjString* haystack, const ObjString* needle,
-                        uint32_t start)
+uint32_t ObjString::find(const ObjString* needle, uint32_t start) const
 {
   // Edge case: An empty needle is always found.
   if (needle->length == 0) return start;
 
   // If the needle goes past the haystack it won't be found.
-  if (start + needle->length > haystack->length) return UINT32_MAX;
+  if (start + needle->length > length) return UINT32_MAX;
 
   // If the startIndex is too far it also won't be found.
-  if (start >= haystack->length) return UINT32_MAX;
+  if (start >= length) return UINT32_MAX;
 
   // Filling the table below takes longer than going through a short haystack.
   // And for a single character nothing is as fast as memchr(), which this is.
-  if (needle->length == 1 || haystack->length - start < 256)
+  if (needle->length == 1 || length - start < 256)
   {
-    const size_t found = haystack->text().find(needle->text(), start);
+    const size_t found = text().find(needle->text(), start);
     return found == std::string_view::npos ? UINT32_MAX
                                            : static_cast<uint32_t>(found);
   }
@@ -842,15 +847,15 @@ uint32_t wrenStringFind(const ObjString* haystack, const ObjString* needle,
   // Slide the needle across the haystack, looking for the first match or
   // stopping if the needle goes off the end.
   char lastChar = needle->value[needleEnd];
-  uint32_t range = haystack->length - needle->length;
+  uint32_t range = length - needle->length;
 
   for (uint32_t index = start; index <= range; )
   {
     // Compare the last character in the haystack's window to the last character
     // in the needle. If it matches, see if the whole needle matches.
-    char c = haystack->value[index + needleEnd];
+    char c = value[index + needleEnd];
     if (lastChar == c &&
-        memcmp(haystack->value + index, needle->value, needleEnd) == 0)
+        memcmp(value + index, needle->value, needleEnd) == 0)
     {
       // Found a match.
       return index;
@@ -864,13 +869,13 @@ uint32_t wrenStringFind(const ObjString* haystack, const ObjString* needle,
   return UINT32_MAX;
 }
 
-ObjUpvalue* wrenNewUpvalue(WrenVM* vm, ObjFiber* fiber, Value* value)
+ObjUpvalue* ObjUpvalue::create(WrenVM* vm, ObjFiber* fiber, Value* value)
 {
   // Upvalues are never used as first-class objects, so don't need a class.
   return newObj<ObjUpvalue>(vm, nullptr, 0, fiber, value);
 }
 
-void wrenGrayObj(WrenVM* vm, Obj* obj)
+void WrenVM::mark(Obj* obj)
 {
   if (obj == nullptr) return;
 
@@ -882,45 +887,43 @@ void wrenGrayObj(WrenVM* vm, Obj* obj)
 
   // Add it to the gray list so it can be recursively explored for
   // more marks later.
-  if (vm->grayCount >= vm->grayCapacity)
+  if (grayCount >= grayCapacity)
   {
-    vm->grayCapacity = vm->grayCount * 2;
-    vm->gray = (Obj**)vm->config.reallocateFn(vm->gray,
-                                              vm->grayCapacity * sizeof(Obj*),
-                                              vm->config.userData);
+    grayCapacity = grayCount * 2;
+    gray = static_cast<Obj**>(config.reallocateFn(
+        gray, grayCapacity * sizeof(Obj*), config.userData));
   }
 
-  vm->gray[vm->grayCount++] = obj;
+  gray[grayCount++] = obj;
 }
 
-void wrenGrayValue(WrenVM* vm, Value value)
+void WrenVM::mark(Value value)
 {
-  if (!value.isObj()) return;
-  wrenGrayObj(vm, value.asObj());
+  if (value.isObj()) mark(value.asObj());
 }
 
-void wrenGrayBuffer(WrenVM* vm, const ValueBuffer& buffer)
+void WrenVM::mark(const ValueBuffer& buffer)
 {
-  for (Value value : buffer) wrenGrayValue(vm, value);
+  for (Value value : buffer) mark(value);
 }
 
 static void blacken(WrenVM* vm, ObjClass* classObj)
 {
   // The metaclass.
-  wrenGrayObj(vm, classObj->classObj);
+  vm->mark(classObj->classObj);
 
   // The superclass.
-  wrenGrayObj(vm, classObj->superclass);
+  vm->mark(classObj->superclass);
 
   // Method function objects.
   for (const Method& method : classObj->methods)
   {
-    if (method.type == MethodType::Block) wrenGrayObj(vm, method.as.closure);
+    if (method.type == MethodType::Block) vm->mark(method.as.closure);
   }
 
-  wrenGrayObj(vm, classObj->name);
+  vm->mark(classObj->name);
 
-  wrenGrayValue(vm, classObj->attributes);
+  vm->mark(classObj->attributes);
 
   // Keep track of how much memory is still in use.
   vm->bytesAllocated += sizeof(ObjClass);
@@ -930,12 +933,12 @@ static void blacken(WrenVM* vm, ObjClass* classObj)
 static void blacken(WrenVM* vm, ObjClosure* closure)
 {
   // Mark the function.
-  wrenGrayObj(vm, closure->fn);
+  vm->mark(closure->fn);
 
   // Mark the upvalues.
   for (int i = 0; i < closure->fn->numUpvalues; i++)
   {
-    wrenGrayObj(vm, closure->upvalues[i]);
+    vm->mark(closure->upvalues[i]);
   }
 
   // Keep track of how much memory is still in use.
@@ -948,26 +951,26 @@ static void blacken(WrenVM* vm, ObjFiber* fiber)
   // Stack functions.
   for (int i = 0; i < fiber->numFrames; i++)
   {
-    wrenGrayObj(vm, fiber->frames[i].closure);
+    vm->mark(fiber->frames[i].closure);
   }
 
   // Stack variables.
   for (Value* slot = fiber->stack.get(); slot < fiber->stackTop; slot++)
   {
-    wrenGrayValue(vm, *slot);
+    vm->mark(*slot);
   }
 
   // Open upvalues.
   ObjUpvalue* upvalue = fiber->openUpvalues;
   while (upvalue != nullptr)
   {
-    wrenGrayObj(vm, upvalue);
+    vm->mark(upvalue);
     upvalue = upvalue->nextOpen;
   }
 
   // The caller.
-  wrenGrayObj(vm, fiber->caller);
-  wrenGrayValue(vm, fiber->error);
+  vm->mark(fiber->caller);
+  vm->mark(fiber->error);
 
   // Keep track of how much memory is still in use.
   vm->bytesAllocated += sizeof(ObjFiber);
@@ -978,10 +981,10 @@ static void blacken(WrenVM* vm, ObjFiber* fiber)
 static void blacken(WrenVM* vm, ObjFn* fn)
 {
   // Mark the constants.
-  wrenGrayBuffer(vm, fn->constants);
+  vm->mark(fn->constants);
 
   // Mark the module it belongs to, in case it's been unloaded.
-  wrenGrayObj(vm, fn->module);
+  vm->mark(fn->module);
 
   // Keep track of how much memory is still in use.
   vm->bytesAllocated += sizeof(ObjFn);
@@ -1004,12 +1007,12 @@ static void blacken(WrenVM* vm, ObjForeign* foreign)
 
 static void blacken(WrenVM* vm, ObjInstance* instance)
 {
-  wrenGrayObj(vm, instance->classObj);
+  vm->mark(instance->classObj);
 
   // Mark the fields.
   for (int i = 0; i < instance->classObj->numFields; i++)
   {
-    wrenGrayValue(vm, instance->fields[i]);
+    vm->mark(instance->fields[i]);
   }
 
   // Keep track of how much memory is still in use.
@@ -1020,7 +1023,7 @@ static void blacken(WrenVM* vm, ObjInstance* instance)
 static void blacken(WrenVM* vm, ObjList* list)
 {
   // Mark the elements.
-  wrenGrayBuffer(vm, list->elements);
+  vm->mark(list->elements);
 
   // Keep track of how much memory is still in use.
   vm->bytesAllocated += sizeof(ObjList);
@@ -1035,8 +1038,8 @@ static void blacken(WrenVM* vm, ObjMap* map)
     const MapEntry& entry = map->entries[i];
     if (entry.key.isUndefined()) continue;
 
-    wrenGrayValue(vm, entry.key);
-    wrenGrayValue(vm, entry.value);
+    vm->mark(entry.key);
+    vm->mark(entry.value);
   }
 
   // Keep track of how much memory is still in use.
@@ -1048,11 +1051,11 @@ static void blacken(WrenVM* vm, ObjMap* map)
 static void blacken(WrenVM* vm, ObjModule* module)
 {
   // Top-level variables.
-  wrenGrayBuffer(vm, module->variables);
+  vm->mark(module->variables);
 
-  wrenBlackenSymbolTable(vm, module->variableNames);
+  module->variableNames.mark();
 
-  wrenGrayObj(vm, module->name);
+  vm->mark(module->name);
 
   // Keep track of how much memory is still in use.
   vm->bytesAllocated += sizeof(ObjModule);
@@ -1074,8 +1077,8 @@ static void blacken(WrenVM* vm, ObjUpvalue* upvalue)
 {
   // Mark the closed-over object (in case it is closed), or else the fiber that
   // has it on its stack.
-  wrenGrayValue(vm, upvalue->closed);
-  wrenGrayObj(vm, upvalue->fiber);
+  vm->mark(upvalue->closed);
+  vm->mark(upvalue->fiber);
 
   // Keep track of how much memory is still in use.
   vm->bytesAllocated += sizeof(ObjUpvalue);
@@ -1093,79 +1096,54 @@ static void blackenObject(WrenVM* vm, Obj* obj)
   visit(obj, [vm](auto* object) { blacken(vm, object); });
 }
 
-void wrenBlackenObjects(WrenVM* vm)
+void WrenVM::markReachable()
 {
-  while (vm->grayCount > 0)
+  while (grayCount > 0)
   {
     // Pop an item from the gray stack.
-    Obj* obj = vm->gray[--vm->grayCount];
-    blackenObject(vm, obj);
+    Obj* obj = gray[--grayCount];
+    blackenObject(this, obj);
   }
 }
 
-void wrenDestroyObj(WrenVM* vm, Obj* obj)
+void Obj::destroy()
 {
 #if WREN_DEBUG_TRACE_MEMORY
   // Not its value: what it refers to may be gone.
-  printf("free %p\n", static_cast<void*>(obj));
+  printf("free %p\n", static_cast<void*>(this));
 #endif
 
-  if (obj->type == ObjType::Foreign)
+  if (type == ObjType::Foreign)
   {
-    ObjForeign* foreign = static_cast<ObjForeign*>(obj);
+    ObjForeign* foreign = static_cast<ObjForeign*>(this);
     if (foreign->finalize != nullptr) foreign->finalize(foreign->data);
   }
 
-  visit(obj, [](auto* object) { std::destroy_at(object); });
+  visit(this, [](auto* object) { std::destroy_at(object); });
 }
 
-ObjClass* wrenGetClass(WrenVM* vm, Value value)
+bool Obj::hasSameData(const Obj* other) const
 {
-  return wrenGetClassInline(vm, value);
-}
+  if (type != other->type) return false;
 
-bool wrenValuesEqual(Value a, Value b)
-{
-  if (a.isSame(b)) return true;
-
-  // If we get here, it's only possible for two heap-allocated immutable objects
-  // to be equal.
-  if (!a.isObj() || !b.isObj()) return false;
-
-  Obj* aObj = a.asObj();
-  Obj* bObj = b.asObj();
-
-  // Must be the same type.
-  if (aObj->type != bObj->type) return false;
-
-  switch (aObj->type)
+  switch (type)
   {
     case ObjType::Range:
     {
-      ObjRange* aRange = static_cast<ObjRange*>(aObj);
-      ObjRange* bRange = static_cast<ObjRange*>(bObj);
-      return aRange->from == bRange->from &&
-             aRange->to == bRange->to &&
-             aRange->isInclusive == bRange->isInclusive;
+      const ObjRange* a = static_cast<const ObjRange*>(this);
+      const ObjRange* b = static_cast<const ObjRange*>(other);
+      return a->from == b->from && a->to == b->to &&
+             a->isInclusive == b->isInclusive;
     }
 
     case ObjType::String:
     {
-      ObjString* aString = static_cast<ObjString*>(aObj);
-      ObjString* bString = static_cast<ObjString*>(bObj);
-      return aString->hash == bString->hash &&
-             aString->text() == bString->text();
+      const ObjString* a = static_cast<const ObjString*>(this);
+      const ObjString* b = static_cast<const ObjString*>(other);
+      return a->hash == b->hash && a->text() == b->text();
     }
 
     default:
-      // All other types are only equal if they are same, which they aren't if
-      // we get here.
       return false;
   }
-}
-
-bool wrenMapIsValidKey(Value arg)
-{
-  return !arg.isObj() || arg.is<ObjClass>() || arg.is<ObjRange>() ||
-         arg.is<ObjString>();
 }

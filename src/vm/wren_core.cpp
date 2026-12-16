@@ -20,7 +20,8 @@ static bool bool_not(WrenVM* vm, Value* args)
 
 static bool bool_toString(WrenVM* vm, Value* args)
 {
-  return result(args, wrenNewString(vm, args[0].asBool() ? "true" : "false"));
+  return result(args,
+                ObjString::create(vm, args[0].asBool() ? "true" : "false"));
 }
 
 static bool class_name(WrenVM* vm, Value* args)
@@ -58,7 +59,7 @@ static bool fiber_new(WrenVM* vm, Value* args)
     return fail(vm, "Function cannot take more than one parameter.");
   }
 
-  return result(args, wrenNewFiber(vm, closure));
+  return result(args, ObjFiber::create(vm, closure));
 }
 
 static bool fiber_abort(WrenVM* vm, Value* args)
@@ -266,13 +267,13 @@ static bool fn_call(WrenVM* vm, Value* args)
   vm->fiber->stackTop -= numArgs - arity;
 
   // +1 to include the function itself.
-  wrenCallFunction(vm, vm->fiber, closure, arity + 1);
+  vm->fiber->call(closure, arity + 1);
   return false;
 }
 
 static bool fn_toString(WrenVM* vm, Value* args)
 {
-  return result(args, wrenNewString(vm, "<fn>"));
+  return result(args, ObjString::create(vm, "<fn>"));
 }
 
 // Creates a new list of size args[1], with all elements initialized to args[2].
@@ -282,7 +283,7 @@ static bool list_filled(WrenVM* vm, Value* args)
   if (args[1].asNum() < 0) return fail(vm, "Size cannot be negative.");
 
   uint32_t size = static_cast<uint32_t>(args[1].asNum());
-  ObjList* list = wrenNewList(vm, size);
+  ObjList* list = ObjList::create(vm, size);
 
   for (uint32_t i = 0; i < size; i++)
   {
@@ -294,7 +295,7 @@ static bool list_filled(WrenVM* vm, Value* args)
 
 static bool list_new(WrenVM* vm, Value* args)
 {
-  return result(args, wrenNewList(vm, 0));
+  return result(args, ObjList::create(vm));
 }
 
 static bool list_add(WrenVM* vm, Value* args)
@@ -334,7 +335,7 @@ static bool list_insert(WrenVM* vm, Value* args)
                                  "Index");
   if (index == UINT32_MAX) return false;
 
-  wrenListInsert(vm, list, args[2], index);
+  list->insert(index, args[2]);
   return result(args, args[2]);
 }
 
@@ -385,7 +386,7 @@ static bool list_joinStrings(WrenVM* vm, Value* args)
 
   const std::string_view separator = list->elements.count > 1
       ? args[1].as<ObjString>()->text() : std::string_view();
-  return result(args, wrenJoinStrings(vm, list, separator));
+  return result(args, ObjString::join(vm, list, separator));
 }
 
 static bool list_removeAt(WrenVM* vm, Value* args)
@@ -394,14 +395,14 @@ static bool list_removeAt(WrenVM* vm, Value* args)
   uint32_t index = validateIndex(vm, args[1], list->elements.count, "Index");
   if (index == UINT32_MAX) return false;
 
-  return result(args, wrenListRemoveAt(vm, list, index));
+  return result(args, list->removeAt(index));
 }
 
 static bool list_removeValue(WrenVM* vm, Value* args) {
   ObjList* list = args[0].as<ObjList>();
-  int index = wrenListIndexOf(list, args[1]);
+  int index = list->indexOf(args[1]);
   if(index == -1) return result(args, NULL_VAL);
-  return result(args, wrenListRemoveAt(vm, list, index));
+  return result(args, list->removeAt(index));
 }
 
 // Whether the list has an element that is equal to the argument, or null when
@@ -426,13 +427,13 @@ static bool list_containsValue(WrenVM* vm, Value* args)
     return result(args, NULL_VAL);
   }
 
-  return result(args, wrenListIndexOf(list, value) != -1);
+  return result(args, list->indexOf(value) != -1);
 }
 
 static bool list_indexOf(WrenVM* vm, Value* args)
 {
   ObjList* list = args[0].as<ObjList>();
-  return result(args, wrenListIndexOf(list, args[1]));
+  return result(args, list->indexOf(args[1]));
 }
 
 static bool list_swap(WrenVM* vm, Value* args)
@@ -473,7 +474,7 @@ static bool list_subscript(WrenVM* vm, Value* args)
   uint32_t start = calculateRange(vm, args[1].as<ObjRange>(), &count, &step);
   if (start == UINT32_MAX) return false;
 
-  ObjList* elements = wrenNewList(vm, count);
+  ObjList* elements = ObjList::create(vm, count);
   for (uint32_t i = 0; i < count; i++)
   {
     elements->elements[i] = list->elements[start + i * step];
@@ -495,7 +496,7 @@ static bool list_subscriptSetter(WrenVM* vm, Value* args)
 
 static bool map_new(WrenVM* vm, Value* args)
 {
-  return result(args, wrenNewMap(vm));
+  return result(args, ObjMap::create(vm));
 }
 
 static bool map_subscript(WrenVM* vm, Value* args)
@@ -503,7 +504,7 @@ static bool map_subscript(WrenVM* vm, Value* args)
   if (!validateKey(vm, args[1])) return false;
 
   ObjMap* map = args[0].as<ObjMap>();
-  Value value = wrenMapGet(map, args[1]);
+  Value value = map->get(args[1]);
   if (value.isUndefined()) return result(args, NULL_VAL);
 
   return result(args, value);
@@ -513,7 +514,7 @@ static bool map_subscriptSetter(WrenVM* vm, Value* args)
 {
   if (!validateKey(vm, args[1])) return false;
 
-  wrenMapSet(vm, args[0].as<ObjMap>(), args[1], args[2]);
+  args[0].as<ObjMap>()->set(args[1], args[2]);
   return result(args, args[2]);
 }
 
@@ -524,7 +525,7 @@ static bool map_addCore(WrenVM* vm, Value* args)
 {
   if (!validateKey(vm, args[1])) return false;
 
-  wrenMapSet(vm, args[0].as<ObjMap>(), args[1], args[2]);
+  args[0].as<ObjMap>()->set(args[1], args[2]);
 
   // Return the map itself.
   return result(args, args[0]);
@@ -532,7 +533,7 @@ static bool map_addCore(WrenVM* vm, Value* args)
 
 static bool map_clear(WrenVM* vm, Value* args)
 {
-  wrenMapClear(args[0].as<ObjMap>());
+  args[0].as<ObjMap>()->clear();
   return result(args, NULL_VAL);
 }
 
@@ -540,7 +541,7 @@ static bool map_containsKey(WrenVM* vm, Value* args)
 {
   if (!validateKey(vm, args[1])) return false;
 
-  return result(args, !wrenMapGet(args[0].as<ObjMap>(), args[1]).isUndefined());
+  return result(args, !args[0].as<ObjMap>()->get(args[1]).isUndefined());
 }
 
 static bool map_count(WrenVM* vm, Value* args)
@@ -583,7 +584,7 @@ static bool map_remove(WrenVM* vm, Value* args)
 {
   if (!validateKey(vm, args[1])) return false;
 
-  return result(args, wrenMapRemoveKey(args[0].as<ObjMap>(), args[1]));
+  return result(args, args[0].as<ObjMap>()->remove(args[1]));
 }
 
 static bool map_keyIteratorValue(WrenVM* vm, Value* args)
@@ -623,7 +624,7 @@ static bool null_not(WrenVM* vm, Value* args)
 
 static bool null_toString(WrenVM* vm, Value* args)
 {
-  return result(args, wrenNewString(vm, "null"));
+  return result(args, ObjString::create(vm, "null"));
 }
 
 static bool num_fromString(WrenVM* vm, Value* args)
@@ -699,7 +700,7 @@ static bool num_dotDot(WrenVM* vm, Value* args)
 
   double from = args[0].asNum();
   double to = args[1].asNum();
-  return result(args, wrenNewRange(vm, from, to, true));
+  return result(args, ObjRange::create(vm, from, to, true));
 }
 
 static bool num_dotDotDot(WrenVM* vm, Value* args)
@@ -708,7 +709,7 @@ static bool num_dotDotDot(WrenVM* vm, Value* args)
 
   double from = args[0].asNum();
   double to = args[1].asNum();
-  return result(args, wrenNewRange(vm, from, to, false));
+  return result(args, ObjRange::create(vm, from, to, false));
 }
 
 static bool num_atan2(WrenVM* vm, Value* args)
@@ -776,12 +777,12 @@ static bool num_sign(WrenVM* vm, Value* args)
 
 static bool num_toString(WrenVM* vm, Value* args)
 {
-  return result(args, wrenNumToString(vm, args[0].asNum()));
+  return result(args, ObjString::fromNumber(vm, args[0].asNum()));
 }
 
 static bool object_same(WrenVM* vm, Value* args)
 {
-  return result(args, wrenValuesEqual(args[1], args[2]));
+  return result(args, args[1].equals(args[2]));
 }
 
 static bool object_not(WrenVM* vm, Value* args)
@@ -791,12 +792,12 @@ static bool object_not(WrenVM* vm, Value* args)
 
 static bool object_eqeq(WrenVM* vm, Value* args)
 {
-  return result(args, wrenValuesEqual(args[0], args[1]));
+  return result(args, args[0].equals(args[1]));
 }
 
 static bool object_bangeq(WrenVM* vm, Value* args)
 {
-  return result(args, !wrenValuesEqual(args[0], args[1]));
+  return result(args, !args[0].equals(args[1]));
 }
 
 static bool object_is(WrenVM* vm, Value* args)
@@ -806,7 +807,7 @@ static bool object_is(WrenVM* vm, Value* args)
     return fail(vm, "Right operand must be a class.");
   }
 
-  ObjClass *classObj = wrenGetClass(vm, args[0]);
+  ObjClass *classObj = vm->classOf(args[0]);
   ObjClass *baseClassObj = args[1].as<ObjClass>();
 
   // Walk the superclass chain looking for the class.
@@ -824,13 +825,13 @@ static bool object_is(WrenVM* vm, Value* args)
 static bool object_toString(WrenVM* vm, Value* args)
 {
   Obj* obj = args[0].asObj();
-  return result(args, wrenStringFormat(vm, "instance of {}",
-                                       obj->classObj->name));
+  return result(args, ObjString::format(vm, "instance of {}",
+                                        obj->classObj->name));
 }
 
 static bool object_type(WrenVM* vm, Value* args)
 {
-  return result(args, wrenGetClass(vm, args[0]));
+  return result(args, vm->classOf(args[0]));
 }
 
 static bool range_from(WrenVM* vm, Value* args)
@@ -882,14 +883,14 @@ static bool range_toString(WrenVM* vm, Value* args)
 {
   ObjRange* range = args[0].as<ObjRange>();
 
-  Value from = wrenNumToString(vm, range->from);
+  ObjString* from = ObjString::fromNumber(vm, range->from);
   Root fromRoot(vm, from);
 
-  Value to = wrenNumToString(vm, range->to);
+  ObjString* to = ObjString::fromNumber(vm, range->to);
   Root toRoot(vm, to);
 
-  return result(args, wrenStringFormat(vm, "{}{}{}", from,
-                                       range->isInclusive ? ".." : "...", to));
+  return result(args, ObjString::format(vm, "{}{}{}", from,
+                                        range->isInclusive ? ".." : "...", to));
 }
 
 static bool string_fromCodePoint(WrenVM* vm, Value* args)
@@ -906,7 +907,7 @@ static bool string_fromCodePoint(WrenVM* vm, Value* args)
     return fail(vm, "Code point cannot be greater than 0x10ffff.");
   }
 
-  return result(args, wrenStringFromCodePoint(vm, codePoint));
+  return result(args, ObjString::fromCodePoint(vm, codePoint));
 }
 
 static bool string_fromByte(WrenVM* vm, Value* args)
@@ -921,7 +922,7 @@ static bool string_fromByte(WrenVM* vm, Value* args)
   {
     return fail(vm, "Byte cannot be greater than 0xff.");
   }
-  return result(args, wrenStringFromByte(vm, static_cast<uint8_t>(byte)));
+  return result(args, ObjString::fromByte(vm, static_cast<uint8_t>(byte)));
 }
 
 static bool string_byteAt(WrenVM* vm, Value* args)
@@ -951,8 +952,7 @@ static bool string_codePointAt(WrenVM* vm, Value* args)
   if ((bytes[index] & 0xc0) == 0x80) return result(args, -1);
 
   // Decode the UTF-8 sequence.
-  return result(args, wrenUtf8Decode(bytes + index,
-                            string->length - index));
+  return result(args, utf8::decode(bytes + index, string->length - index));
 }
 
 static bool string_contains(WrenVM* vm, Value* args)
@@ -962,7 +962,7 @@ static bool string_contains(WrenVM* vm, Value* args)
   ObjString* string = args[0].as<ObjString>();
   ObjString* search = args[1].as<ObjString>();
 
-  return result(args, wrenStringFind(string, search, 0) != UINT32_MAX);
+  return result(args, string->find(search, 0) != UINT32_MAX);
 }
 
 static bool string_endsWith(WrenVM* vm, Value* args)
@@ -982,7 +982,7 @@ static bool string_indexOf1(WrenVM* vm, Value* args)
   ObjString* string = args[0].as<ObjString>();
   ObjString* search = args[1].as<ObjString>();
 
-  uint32_t index = wrenStringFind(string, search, 0);
+  uint32_t index = string->find(search, 0);
   return result(args, index == UINT32_MAX ? -1 : static_cast<int>(index));
 }
 
@@ -995,7 +995,7 @@ static bool string_indexOf2(WrenVM* vm, Value* args)
   uint32_t start = validateIndex(vm, args[2], string->length, "Start");
   if (start == UINT32_MAX) return false;
 
-  uint32_t index = wrenStringFind(string, search, start);
+  uint32_t index = string->find(search, start);
   return result(args, index == UINT32_MAX ? -1 : static_cast<int>(index));
 }
 
@@ -1054,7 +1054,7 @@ static bool string_iteratorValue(WrenVM* vm, Value* args)
   uint32_t index = validateIndex(vm, args[1], string->length, "Iterator");
   if (index == UINT32_MAX) return false;
 
-  return result(args, wrenStringCodePointAt(vm, string, index));
+  return result(args, string->codePointAt(vm, index));
 }
 
 static bool string_startsWith(WrenVM* vm, Value* args)
@@ -1070,8 +1070,8 @@ static bool string_startsWith(WrenVM* vm, Value* args)
 static bool string_plus(WrenVM* vm, Value* args)
 {
   if (!validateString(vm, args[1], "Right operand")) return false;
-  return result(args, wrenConcatenate(vm, {args[0].as<ObjString>()->text(),
-                                          args[1].as<ObjString>()->text()}));
+  return result(args, ObjString::concatenate(
+      vm, {args[0].as<ObjString>()->text(), args[1].as<ObjString>()->text()}));
 }
 
 static bool string_subscript(WrenVM* vm, Value* args)
@@ -1083,7 +1083,7 @@ static bool string_subscript(WrenVM* vm, Value* args)
     int index = validateIndex(vm, args[1], string->length, "Subscript");
     if (index == -1) return false;
 
-    return result(args, wrenStringCodePointAt(vm, string, index));
+    return result(args, string->codePointAt(vm, index));
   }
 
   if (!args[1].is<ObjRange>())
@@ -1096,7 +1096,7 @@ static bool string_subscript(WrenVM* vm, Value* args)
   int start = calculateRange(vm, args[1].as<ObjRange>(), &count, &step);
   if (start == -1) return false;
 
-  return result(args, wrenNewStringFromRange(vm, string, start, count, step));
+  return result(args, ObjString::fromRange(vm, string, start, count, step));
 }
 
 static bool string_toString(WrenVM* vm, Value* args)
@@ -1111,7 +1111,7 @@ static bool system_clock(WrenVM* vm, Value* args)
 
 static bool system_gc(WrenVM* vm, Value* args)
 {
-  wrenCollectGarbage(vm);
+  vm->collectGarbage();
   return result(args, NULL_VAL);
 }
 
@@ -1129,21 +1129,21 @@ static bool system_writeString(WrenVM* vm, Value* args)
 static ObjClass* defineClass(WrenVM* vm, ObjModule* module,
                              std::string_view name)
 {
-  ObjString* nameString = wrenNewString(vm, name).as<ObjString>();
+  ObjString* nameString = ObjString::create(vm, name);
   Root nameRoot(vm, nameString);
 
-  ObjClass* classObj = wrenNewSingleClass(vm, 0, nameString);
-  wrenDefineVariable(vm, module, name, Value(classObj));
+  ObjClass* classObj = ObjClass::createRaw(vm, 0, nameString);
+  module->define(name, Value(classObj));
   return classObj;
 }
 
 void wrenInitializeCore(WrenVM* vm)
 {
-  ObjModule* coreModule = wrenNewModule(vm, nullptr);
+  ObjModule* coreModule = ObjModule::create(vm, nullptr);
   Root coreModuleRoot(vm, coreModule);
 
   // The core module's key is null in the module map.
-  wrenMapSet(vm, vm->modules, NULL_VAL, Value(coreModule));
+  vm->modules->set(NULL_VAL, Value(coreModule));
 
   // Define the root Object class. This has to be done a little specially
   // because it has no superclass.
@@ -1157,7 +1157,7 @@ void wrenInitializeCore(WrenVM* vm)
 
   // Now we can define Class, which is a subclass of Object.
   vm->classClass = defineClass(vm, coreModule, "Class");
-  wrenBindSuperclass(vm->classClass, vm->objectClass);
+  vm->classClass->bindSuperclass(vm->objectClass);
   primitive(vm, vm->classClass, "name", class_name);
   primitive(vm, vm->classClass, "supertype", class_supertype);
   primitive(vm, vm->classClass, "toString", class_toString);
@@ -1173,7 +1173,7 @@ void wrenInitializeCore(WrenVM* vm)
 
   // Do this after wiring up the metaclasses so objectMetaclass doesn't get
   // collected.
-  wrenBindSuperclass(objectMetaclass, vm->classClass);
+  objectMetaclass->bindSuperclass(vm->classClass);
 
   primitive(vm, objectMetaclass, "same(_,_)", object_same);
 
@@ -1202,11 +1202,11 @@ void wrenInitializeCore(WrenVM* vm)
   // The rest of the classes can now be defined normally.
   wrenInterpret(vm, nullptr, coreModuleSource);
 
-  vm->boolClass = wrenFindVariable(coreModule, "Bool").as<ObjClass>();
+  vm->boolClass = coreModule->variable("Bool").as<ObjClass>();
   primitive(vm, vm->boolClass, "toString", bool_toString);
   primitive(vm, vm->boolClass, "!", bool_not);
 
-  vm->fiberClass = wrenFindVariable(coreModule, "Fiber").as<ObjClass>();
+  vm->fiberClass = coreModule->variable("Fiber").as<ObjClass>();
   primitive(vm, vm->fiberClass->classObj, "new(_)", fiber_new);
   primitive(vm, vm->fiberClass->classObj, "abort(_)", fiber_abort);
   primitive(vm, vm->fiberClass->classObj, "current", fiber_current);
@@ -1223,7 +1223,7 @@ void wrenInitializeCore(WrenVM* vm)
   primitive(vm, vm->fiberClass, "try()", fiber_try);
   primitive(vm, vm->fiberClass, "try(_)", fiber_try1);
 
-  vm->fnClass = wrenFindVariable(coreModule, "Fn").as<ObjClass>();
+  vm->fnClass = coreModule->variable("Fn").as<ObjClass>();
   primitive(vm, vm->fnClass->classObj, "new(_)", fn_new);
 
   primitive(vm, vm->fnClass, "arity", fn_arity);
@@ -1248,11 +1248,11 @@ void wrenInitializeCore(WrenVM* vm)
 
   primitive(vm, vm->fnClass, "toString", fn_toString);
 
-  vm->nullClass = wrenFindVariable(coreModule, "Null").as<ObjClass>();
+  vm->nullClass = coreModule->variable("Null").as<ObjClass>();
   primitive(vm, vm->nullClass, "!", null_not);
   primitive(vm, vm->nullClass, "toString", null_toString);
 
-  vm->numClass = wrenFindVariable(coreModule, "Num").as<ObjClass>();
+  vm->numClass = coreModule->variable("Num").as<ObjClass>();
   primitive(vm, vm->numClass->classObj, "fromString(_)", num_fromString);
   primitive(vm, vm->numClass->classObj, "infinity",
             num_constant<[] { return std::numeric_limits<double>::infinity(); }>);
@@ -1355,7 +1355,7 @@ void wrenInitializeCore(WrenVM* vm)
   primitive(vm, vm->numClass, "==(_)", num_eqeq);
   primitive(vm, vm->numClass, "!=(_)", num_bangeq);
 
-  vm->stringClass = wrenFindVariable(coreModule, "String").as<ObjClass>();
+  vm->stringClass = coreModule->variable("String").as<ObjClass>();
   primitive(vm, vm->stringClass->classObj, "fromCodePoint(_)", string_fromCodePoint);
   primitive(vm, vm->stringClass->classObj, "fromByte(_)", string_fromByte);
   primitive(vm, vm->stringClass, "+(_)", string_plus);
@@ -1373,7 +1373,7 @@ void wrenInitializeCore(WrenVM* vm)
   primitive(vm, vm->stringClass, "startsWith(_)", string_startsWith);
   primitive(vm, vm->stringClass, "toString", string_toString);
 
-  vm->listClass = wrenFindVariable(coreModule, "List").as<ObjClass>();
+  vm->listClass = coreModule->variable("List").as<ObjClass>();
   primitive(vm, vm->listClass->classObj, "filled(_,_)", list_filled);
   primitive(vm, vm->listClass->classObj, "new()", list_new);
   primitive(vm, vm->listClass, "[_]", list_subscript);
@@ -1392,7 +1392,7 @@ void wrenInitializeCore(WrenVM* vm)
   primitive(vm, vm->listClass, "joinStrings_(_)", list_joinStrings);
   primitive(vm, vm->listClass, "swap(_,_)", list_swap);
 
-  vm->mapClass = wrenFindVariable(coreModule, "Map").as<ObjClass>();
+  vm->mapClass = coreModule->variable("Map").as<ObjClass>();
   primitive(vm, vm->mapClass->classObj, "new()", map_new);
   primitive(vm, vm->mapClass, "[_]", map_subscript);
   primitive(vm, vm->mapClass, "[_]=(_)", map_subscriptSetter);
@@ -1405,7 +1405,7 @@ void wrenInitializeCore(WrenVM* vm)
   primitive(vm, vm->mapClass, "keyIteratorValue_(_)", map_keyIteratorValue);
   primitive(vm, vm->mapClass, "valueIteratorValue_(_)", map_valueIteratorValue);
 
-  vm->rangeClass = wrenFindVariable(coreModule, "Range").as<ObjClass>();
+  vm->rangeClass = coreModule->variable("Range").as<ObjClass>();
   primitive(vm, vm->rangeClass, "from", range_from);
   primitive(vm, vm->rangeClass, "to", range_to);
   primitive(vm, vm->rangeClass, "min", range_min);
@@ -1415,7 +1415,7 @@ void wrenInitializeCore(WrenVM* vm)
   primitive(vm, vm->rangeClass, "iteratorValue(_)", range_iteratorValue);
   primitive(vm, vm->rangeClass, "toString", range_toString);
 
-  ObjClass* systemClass = wrenFindVariable(coreModule, "System").as<ObjClass>();
+  ObjClass* systemClass = coreModule->variable("System").as<ObjClass>();
   primitive(vm, systemClass->classObj, "clock", system_clock);
   primitive(vm, systemClass->classObj, "gc()", system_gc);
   primitive(vm, systemClass->classObj, "writeString_(_)", system_writeString);

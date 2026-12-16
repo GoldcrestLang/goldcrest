@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <bit>
 #include <cstring>
 
 #include "wren_utils.h"
@@ -7,139 +8,135 @@
 // The most names a symbol table has without a hash table.
 static constexpr int SMALL_SYMBOL_TABLE = 8;
 
-// Puts [symbol] in the hash table of [symbols].
-static void addSlot(SymbolTable& symbols, int symbol)
+void SymbolTable::addSlot(int symbol)
 {
-  const uint32_t mask = symbols.slots.count - 1;
-  uint32_t slot = symbols[symbol]->hash & mask;
-  while (symbols.slots[slot] != -1) slot = (slot + 1) & mask;
+  const uint32_t mask = slots_.count - 1;
+  uint32_t slot = data[symbol]->hash & mask;
+  while (slots_[slot] != -1) slot = (slot + 1) & mask;
 
-  symbols.slots[slot] = symbol;
+  slots_[slot] = symbol;
 }
 
-int wrenSymbolTableAdd(SymbolTable& symbols, std::string_view name)
+int SymbolTable::add(std::string_view name)
 {
-  ObjString* string = wrenNewString(symbols.vm, name).as<ObjString>();
+  ObjString* string = ObjString::create(vm, name);
 
-  Root stringRoot(symbols.vm, string);
-  symbols.write(string);
+  Root stringRoot(vm, string);
+  write(string);
 
-  const int symbol = symbols.count - 1;
-  if (symbols.count <= SMALL_SYMBOL_TABLE) return symbol;
+  const int symbol = count - 1;
+  if (count <= SMALL_SYMBOL_TABLE) return symbol;
 
   // At most half of the slots are in use.
-  if (symbols.count * 2 <= symbols.slots.count)
+  if (count * 2 <= slots_.count)
   {
-    addSlot(symbols, symbol);
+    addSlot(symbol);
     return symbol;
   }
 
-  const int numSlots = wrenPowerOf2Ceil(symbols.count * 2);
-  symbols.slots.fill(-1, numSlots - symbols.slots.count);
-  std::ranges::fill(symbols.slots, -1);
-  for (int i = 0; i < symbols.count; i++) addSlot(symbols, i);
+  const int numSlots = std::bit_ceil(static_cast<unsigned>(count * 2));
+  slots_.fill(-1, numSlots - slots_.count);
+  std::ranges::fill(slots_, -1);
+  for (int i = 0; i < count; i++) addSlot(i);
 
   return symbol;
 }
 
-int wrenSymbolTableEnsure(SymbolTable& symbols, std::string_view name)
+int SymbolTable::ensure(std::string_view name)
 {
-  // See if the symbol is already defined.
-  int existing = wrenSymbolTableFind(symbols, name);
-  if (existing != -1) return existing;
-
-  // New symbol, so add it.
-  return wrenSymbolTableAdd(symbols, name);
+  const int existing = find(name);
+  return existing != -1 ? existing : add(name);
 }
 
-int wrenSymbolTableFind(const SymbolTable& symbols, std::string_view name)
+int SymbolTable::find(std::string_view name) const
 {
-  if (symbols.slots.count == 0)
+  if (slots_.count == 0)
   {
-    for (int i = 0; i < symbols.count; i++)
+    for (int i = 0; i < count; i++)
     {
-      if (symbols[i]->text() == name) return i;
+      if (data[i]->text() == name) return i;
     }
 
     return -1;
   }
 
-  const uint32_t hash = wrenHashText(name);
-  const uint32_t mask = symbols.slots.count - 1;
-  for (uint32_t slot = hash & mask; symbols.slots[slot] != -1; slot = (slot + 1) & mask)
+  const uint32_t hash = ObjString::hashOf(name);
+  const uint32_t mask = slots_.count - 1;
+  for (uint32_t slot = hash & mask; slots_[slot] != -1; slot = (slot + 1) & mask)
   {
-    const int symbol = symbols.slots[slot];
-    if (symbols[symbol]->hash == hash && symbols[symbol]->text() == name) return symbol;
+    const int symbol = slots_[slot];
+    const ObjString* other = data[symbol];
+    if (other->hash == hash && other->text() == name) return symbol;
   }
 
   return -1;
 }
 
-void wrenBlackenSymbolTable(WrenVM* vm, const SymbolTable& symbols)
+void SymbolTable::mark() const
 {
-  for (ObjString* symbol : symbols) wrenGrayObj(vm, symbol);
+  for (ObjString* name : *this) vm->mark(name);
 
   // Keep track of how much memory is still in use.
-  vm->bytesAllocated += symbols.capacity * sizeof(ObjString*);
-  vm->bytesAllocated += symbols.slots.capacity * sizeof(int);
+  vm->bytesAllocated += capacity * sizeof(ObjString*);
+  vm->bytesAllocated += slots_.capacity * sizeof(int);
 }
 
-int wrenUtf8EncodeNumBytes(int value)
+int utf8::encodedSize(int codePoint)
 {
-  ASSERT(value >= 0, "Cannot encode a negative value.");
+  ASSERT(codePoint >= 0, "Cannot encode a negative codePoint.");
 
-  if (value <= 0x7f) return 1;
-  if (value <= 0x7ff) return 2;
-  if (value <= 0xffff) return 3;
-  if (value <= 0x10ffff) return 4;
+  if (codePoint <= 0x7f) return 1;
+  if (codePoint <= 0x7ff) return 2;
+  if (codePoint <= 0xffff) return 3;
+  if (codePoint <= 0x10ffff) return 4;
   return 0;
 }
 
-int wrenUtf8Encode(int value, uint8_t* bytes)
+int utf8::encode(int codePoint, uint8_t* bytes)
 {
-  if (value <= 0x7f)
+  if (codePoint <= 0x7f)
   {
     // Single byte (i.e. fits in ASCII).
-    *bytes = value & 0x7f;
+    *bytes = codePoint & 0x7f;
     return 1;
   }
-  else if (value <= 0x7ff)
+  else if (codePoint <= 0x7ff)
   {
     // Two byte sequence: 110xxxxx 10xxxxxx.
-    *bytes = 0xc0 | ((value & 0x7c0) >> 6);
+    *bytes = 0xc0 | ((codePoint & 0x7c0) >> 6);
     bytes++;
-    *bytes = 0x80 | (value & 0x3f);
+    *bytes = 0x80 | (codePoint & 0x3f);
     return 2;
   }
-  else if (value <= 0xffff)
+  else if (codePoint <= 0xffff)
   {
     // Three byte sequence: 1110xxxx 10xxxxxx 10xxxxxx.
-    *bytes = 0xe0 | ((value & 0xf000) >> 12);
+    *bytes = 0xe0 | ((codePoint & 0xf000) >> 12);
     bytes++;
-    *bytes = 0x80 | ((value & 0xfc0) >> 6);
+    *bytes = 0x80 | ((codePoint & 0xfc0) >> 6);
     bytes++;
-    *bytes = 0x80 | (value & 0x3f);
+    *bytes = 0x80 | (codePoint & 0x3f);
     return 3;
   }
-  else if (value <= 0x10ffff)
+  else if (codePoint <= 0x10ffff)
   {
     // Four byte sequence: 11110xxx 10xxxxxx 10xxxxxx 10xxxxxx.
-    *bytes = 0xf0 | ((value & 0x1c0000) >> 18);
+    *bytes = 0xf0 | ((codePoint & 0x1c0000) >> 18);
     bytes++;
-    *bytes = 0x80 | ((value & 0x3f000) >> 12);
+    *bytes = 0x80 | ((codePoint & 0x3f000) >> 12);
     bytes++;
-    *bytes = 0x80 | ((value & 0xfc0) >> 6);
+    *bytes = 0x80 | ((codePoint & 0xfc0) >> 6);
     bytes++;
-    *bytes = 0x80 | (value & 0x3f);
+    *bytes = 0x80 | (codePoint & 0x3f);
     return 4;
   }
 
-  // Invalid Unicode value. See: http://tools.ietf.org/html/rfc3629
+  // Invalid Unicode codePoint. See: http://tools.ietf.org/html/rfc3629
   UNREACHABLE();
   return 0;
 }
 
-int wrenUtf8Decode(const uint8_t* bytes, uint32_t length)
+int utf8::decode(const uint8_t* bytes, uint32_t length)
 {
   // Single byte (i.e. fits in ASCII).
   if (*bytes <= 0x7f) return *bytes;
@@ -187,7 +184,7 @@ int wrenUtf8Decode(const uint8_t* bytes, uint32_t length)
   return value;
 }
 
-int wrenUtf8DecodeNumBytes(uint8_t byte)
+int utf8::sequenceSize(uint8_t byte)
 {
   // If the byte starts with 10xxxxx, it's the middle of a UTF-8 sequence, so
   // don't count it at all.
@@ -199,29 +196,4 @@ int wrenUtf8DecodeNumBytes(uint8_t byte)
   if ((byte & 0xf0) == 0xe0) return 3;
   if ((byte & 0xe0) == 0xc0) return 2;
   return 1;
-}
-
-// From: http://graphics.stanford.edu/~seander/bithacks.html#RoundUpPowerOf2Float
-int wrenPowerOf2Ceil(int n)
-{
-  n--;
-  n |= n >> 1;
-  n |= n >> 2;
-  n |= n >> 4;
-  n |= n >> 8;
-  n |= n >> 16;
-  n++;
-
-  return n;
-}
-
-uint32_t wrenValidateIndex(uint32_t count, int64_t value)
-{
-  // Negative indices count from the end.
-  if (value < 0) value = count + value;
-
-  // Check bounds.
-  if (value >= 0 && value < count) return (uint32_t)value;
-
-  return UINT32_MAX;
 }

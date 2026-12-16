@@ -144,6 +144,14 @@ inline constexpr int MAX_METHODS = 65535;
 // array is an extension of every compiler that builds Wren.
 inline constexpr int FLEXIBLE_ARRAY = 0;
 
+// For a function that the interpreter loop calls, but rarely. Put inside of the
+// loop, its code would take registers from the instructions that matter.
+#if defined( _MSC_VER ) && !defined( __clang__ )
+  #define NOINLINE [[msvc::noinline]]
+#else
+  #define NOINLINE [[gnu::noinline]]
+#endif
+
 // Assertions are used to validate program invariants. They indicate things the
 // program expects to be true about its internal state during execution. If an
 // assertion fails, there is a bug in Wren.

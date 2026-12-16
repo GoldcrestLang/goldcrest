@@ -23,7 +23,7 @@ bool result(Value* args, T value) { return result(args, Value(value)); }
 template <typename... Args>
 bool fail(WrenVM* vm, std::string_view message, Args... args)
 {
-  vm->fiber->error = wrenStringFormat(vm, message, args...);
+  vm->fiber->error = Value(ObjString::format(vm, message, args...));
   return false;
 }
 

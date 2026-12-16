@@ -5,7 +5,7 @@
 void primitive(WrenVM* vm, ObjClass* classObj, std::string_view name,
                Primitive function, MethodType type)
 {
-  wrenBindMethod(classObj, vm->methodSymbol(name), Method(function, type));
+  classObj->bindMethod(vm->methodSymbol(name), Method(function, type));
 }
 
 // Validates that [value] is an integer within `[0, count)`. Also allows
@@ -22,7 +22,7 @@ static uint32_t validateIndexValue(WrenVM* vm, uint32_t count, double value,
   // Check bounds.
   if (value >= 0 && value < count) return (uint32_t)value;
 
-  vm->fiber->error = wrenStringFormat(vm, "{} out of bounds.", argName);
+  vm->fiber->error = Value(ObjString::format(vm, "{} out of bounds.", argName));
   return UINT32_MAX;
 }
 
@@ -53,7 +53,7 @@ bool validateInt(WrenVM* vm, Value arg, const char* argName)
 
 bool validateKey(WrenVM* vm, Value arg)
 {
-  if (wrenMapIsValidKey(arg)) return true;
+  if (ObjMap::isValidKey(arg)) return true;
 
   return fail(vm, "Key must be a value type.");
 }
@@ -114,7 +114,7 @@ uint32_t calculateRange(WrenVM* vm, ObjRange* range, uint32_t* length,
   // Check bounds.
   if (value < 0 || value >= *length)
   {
-    vm->fiber->error = wrenNewString(vm, "Range end out of bounds.");
+    vm->fiber->error = Value(ObjString::create(vm, "Range end out of bounds."));
     return UINT32_MAX;
   }
 

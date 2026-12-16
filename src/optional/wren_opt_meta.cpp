@@ -22,8 +22,8 @@ void metaCompile(WrenVM* vm)
   ObjFn* fn = currentFiber->frames[currentFiber->numFrames - 2].closure->fn;
   ObjString* module = fn->module->name;
 
-  ObjClosure* closure = wrenCompileSource(vm, module->value, source,
-                                          isExpression, printErrors);
+  ObjClosure* closure = vm->compileSource(module->value, source, isExpression,
+                                          printErrors);
   
   // Return the result. We can't use the public API for this since we have a
   // bare ObjClosure*.
@@ -41,7 +41,7 @@ void metaGetModuleVariables(WrenVM* vm)
 {
   wrenEnsureSlots(vm, 3);
   
-  Value moduleValue = wrenMapGet(vm->modules, vm->apiStack[1]);
+  Value moduleValue = vm->modules->get(vm->apiStack[1]);
   if (moduleValue.isUndefined())
   {
     vm->apiStack[0] = NULL_VAL;
@@ -49,7 +49,7 @@ void metaGetModuleVariables(WrenVM* vm)
   }
     
   ObjModule* module = moduleValue.as<ObjModule>();
-  ObjList* names = wrenNewList(vm, module->variableNames.count);
+  ObjList* names = ObjList::create(vm, module->variableNames.count);
   vm->apiStack[0] = Value(names);
 
   // Initialize the elements to null in case a collection happens when we
@@ -61,7 +61,7 @@ void metaGetModuleVariables(WrenVM* vm)
   
   for (int i = 0; i < names->elements.count; i++)
   {
-    names->elements.data[i] = Value(module->variableNames.data[i]);
+    names->elements.data[i] = Value(module->variableNames[i]);
   }
 }
 
