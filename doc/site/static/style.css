@@ -1,7 +1,7 @@
 
 :root {
   --header-h: 8em;
-  --header: "Sanchez", helvetica, arial, sans-serif;
+  --header: "Bitter", georgia, serif;
   --subheader: "Lato", helvetica, arial, sans-serif;
   --code: "Source Code Pro", Menlo, Monaco, Consolas, monospace;
   --body: "Source Sans Pro", georgia, serif;
@@ -103,12 +103,22 @@ header {
 
 header h1 {
   position: absolute;
-  left: -8px;
+  left: 0;
   top: calc((var(--header-h) / 3) - 1.15em);
   padding: 0;
-  font-weight: 400;
+  font-weight: 500;
   font-size: 48px;
-  font-family: "Sanchez", helvetica, arial, sans-serif;
+  font-family: var(--header);
+}
+
+/* The pages that are about Wren keep its font.*/
+html.wren {
+  --header: "Sanchez", helvetica, arial, sans-serif;
+}
+
+html.wren header h1 {
+  left: -8px;
+  font-weight: 400;
   letter-spacing: 2px;
 }
 
@@ -468,6 +478,7 @@ table.chart td, th {
 
 table.chart th {
   font-size: 14px;
+  padding-right: 10px;
   width: 100px;
 }
 
@@ -484,6 +495,15 @@ table.chart .chart-bar {
 table.chart .chart-bar.goldcrest, table.chart .chart-bar.wren {
   background: #1d5176;
   border-bottom: solid 1px var(--link-dark);
+}
+
+table.chart .ratio {
+  padding-left: 10px;
+  vertical-align: middle;
+}
+
+table.chart .chart-bar + .chart-bar {
+  margin: 2px 0 8px 0;
 }
 
 /* Precedence table on expressions page.*/
@@ -576,7 +596,7 @@ Licensed under the MIT license https://github.com/microsoft/TypeScript-Website/b
     width: 100%;
   }
 
-  header h1 {
+  header h1, html.wren header h1 {
     position: relative;
     top: 10px;
     left: 0;

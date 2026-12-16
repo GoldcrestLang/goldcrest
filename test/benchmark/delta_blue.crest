@@ -19,7 +19,7 @@
 // Translated first from Smalltalk to JavaScript, and finally to
 // Dart by Google 2008-2010.
 //
-// Translated to Goldcrest by Bob Nystrom 2014.
+// Translated to Wren by Bob Nystrom 2014.
 
 // A Goldcrest implementation of the DeltaBlue constraint-solving
 // algorithm, as described in:

@@ -270,7 +270,7 @@ Returns a new string that concatenates this string and `other`.
 
 It is a runtime error if `other` is not a string.
 
-### *****(count) operator
+### **\***(count) operator
 
 Returns a new string that contains this string repeated `count` times.
 

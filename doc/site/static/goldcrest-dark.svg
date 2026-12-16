@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 702.9 582">
+  <title>Goldcrest</title>
+  <g id="leg-far" inkscape:groupmode="layer" inkscape:label="Far leg" fill="#b3bcc8">
+    <path d="M323.8 449.4 L296.6 449.4 L299.8 483 L298.2 521.4 L291.8 530.2 L275.8 534.2 L259.8 539 L248.6 548.6 L263 545.4 L279 543 L267.8 550.2 L257.4 558.2 L272.6 554.2 L291.8 546.2 L309.4 543 L328.6 544.6 L341.4 551 L331 539 L314.2 531.8 L307.8 522.2 L311.8 483 Z"/>
+  </g>
+  <g id="body" inkscape:groupmode="layer" inkscape:label="Body" fill="#dfe4ea">
+    <path d="M96.7 26.1 C33.5 65.4 0 158.6 0 240.6 A243.1 243.1 0 0 0 406.1 421.1 L177.1 344.9 L131.6 250.3 L172.7 199.3 L153.1 252.4 L194.1 326.7 L228.3 339 L359.4 272.5 L261.4 351.4 L533.7 445.7 L462.6 362.4 L679.2 428.4 L658.2 382.3 L702.9 355.9 L488.4 313.3 L253 156.1 L265.5 114.7 L341.2 88 L263.5 74.9 A96 96 0 0 0 171.7 7.1 C147.7 7.1 118.8 12.4 96.7 26.1 Z"/>
+  </g>
+  <g id="shade" inkscape:groupmode="layer" inkscape:label="Shade" fill="#b3bcc8">
+    <path id="shade-neck" d="M341.2 88 L225.9 103.6 L242.7 111.1 L172.7 199.3 L228.1 177.8 L307.3 192.3 L253 156.1 L265.5 114.7 Z"/>
+    <path id="shade-tail" d="M326.9 205.4 L462.6 362.4 L679.2 428.4 L665.3 398 L464.4 343.5 L423.8 293.1 L488.4 313.3 Z"/>
+    <path id="shade-wing" d="M261.4 351.4 L295.4 323.9 L493.5 398.6 L533.7 445.7 Z"/>
+    <path id="shade-belly" d="M177.1 344.9 L406.1 421.1 A243.1 243.1 0 0 1 3.1 279.4 C34.1 380.8 138.1 460 275.9 426.6 Z"/>
+  </g>
+  <g id="leg-near" inkscape:groupmode="layer" inkscape:label="Near leg">
+    <path id="leg-near-light" fill="#dfe4ea" d="M160 418 L246 418 L275.9 426.6 L222 466 L199 490 L192 529 L201 543 L226 553 L240 570 L222 561 L194 558 L172 563 L148 576 L126 582 L143 569 L157 557 L131 561 L112 567 L128 553 L154 545 L171 540 L180 528 L182 490 L176 468 Z"/>
+    <path id="leg-near-shade" fill="#b3bcc8" d="M176 468 L182 490 L180 528 L171 540 L154 545 L128 553 L112 567 L131 561 L157 557 L174 550 L187 534 L190 492 Z"/>
+  </g>
+  <g id="crown" inkscape:groupmode="layer" inkscape:label="Crown">
+    <path id="crown-light" fill="#fdbe0c" d="M69.7 0 L178 0 L211 15.5 L239.1 62.9 L169.6 26.1 L96.7 26.1 Z"/>
+    <path id="crown-dark" fill="#faa403" d="M178 0 L211 15.5 L232.0 50.9 Z"/>
+  </g>
+</svg>

@@ -32,7 +32,7 @@ num_benchmark_empty = 0
 num_benchmark = 0
 
 def c_metrics(label, directories):
-  """Reports the metrics of one or more directories of C code."""
+  """Reports the metrics of one or more directories of C++ code."""
   num_files = 0
   num_semicolons = 0
   num_todos = 0
@@ -41,7 +41,8 @@ def c_metrics(label, directories):
   num_empty = 0
 
   for directory in directories:
-    files = glob.iglob(directory + "/*.[ch]")
+    files = [path for path in glob.iglob(directory + "/*")
+             if path.endswith((".cpp", ".hpp", ".h"))]
     for source_path in files:
       num_files += 1
 

@@ -1,98 +1,129 @@
 ^title Performance
 
 Even though most benchmarks aren't worth the pixels they're printed on, people
-seem to like them, so here's a few:
+seem to like them, so here are a few. They compare Goldcrest with [Wren][], the
+language it is a fork of, on Wren's own benchmarks:
 
-<h3>Method Call</h3>
+[wren]: https://wren.io
+
 <table class="chart">
   <tr>
-    <th>wren</th><td><div class="chart-bar wren" style="width: 14%;">0.12s&nbsp;</div></td>
+    <th>map_numeric</th>
+    <td>
+      <div class="chart-bar" style="width: 100%;">Wren 0.324s&nbsp;</div>
+      <div class="chart-bar goldcrest" style="width: 35%;">Goldcrest 0.114s&nbsp;</div>
+    </td>
+    <td class="ratio">2.8&times;</td>
   </tr>
   <tr>
-    <th>luajit (-joff)</th><td><div class="chart-bar" style="width: 18%;">0.16s&nbsp;</div></td>
+    <th>fib</th>
+    <td>
+      <div class="chart-bar" style="width: 100%;">Wren 0.116s&nbsp;</div>
+      <div class="chart-bar goldcrest" style="width: 57%;">Goldcrest 0.066s&nbsp;</div>
+    </td>
+    <td class="ratio">1.8&times;</td>
   </tr>
   <tr>
-    <th>ruby</th><td><div class="chart-bar" style="width: 23%;">0.20s&nbsp;</div></td>
+    <th>map_string</th>
+    <td>
+      <div class="chart-bar" style="width: 100%;">Wren 0.031s&nbsp;</div>
+      <div class="chart-bar goldcrest" style="width: 58%;">Goldcrest 0.018s&nbsp;</div>
+    </td>
+    <td class="ratio">1.7&times;</td>
   </tr>
   <tr>
-    <th>lua</th><td><div class="chart-bar" style="width: 41%;">0.35s&nbsp;</div></td>
+    <th>fibers</th>
+    <td>
+      <div class="chart-bar" style="width: 100%;">Wren 0.027s&nbsp;</div>
+      <div class="chart-bar goldcrest" style="width: 59%;">Goldcrest 0.016s&nbsp;</div>
+    </td>
+    <td class="ratio">1.7&times;</td>
   </tr>
   <tr>
-    <th>python3</th><td><div class="chart-bar" style="width: 91%;">0.78s&nbsp;</div></td>
+    <th>binary_trees</th>
+    <td>
+      <div class="chart-bar" style="width: 100%;">Wren 0.103s&nbsp;</div>
+      <div class="chart-bar goldcrest" style="width: 63%;">Goldcrest 0.065s&nbsp;</div>
+    </td>
+    <td class="ratio">1.6&times;</td>
   </tr>
   <tr>
-    <th>python</th><td><div class="chart-bar" style="width: 100%;">0.85s&nbsp;</div></td>
-  </tr>
-</table>
-<h3>DeltaBlue</h3>
-<table class="chart">
-  <tr>
-    <th>wren</th><td><div class="chart-bar wren" style="width: 22%;">0.13s&nbsp;</div></td>
-  </tr>
-  <tr>
-    <th>python3</th><td><div class="chart-bar" style="width: 83%;">0.48s&nbsp;</div></td>
+    <th>binary_trees_gc</th>
+    <td>
+      <div class="chart-bar" style="width: 100%;">Wren 0.329s&nbsp;</div>
+      <div class="chart-bar goldcrest" style="width: 72%;">Goldcrest 0.238s&nbsp;</div>
+    </td>
+    <td class="ratio">1.4&times;</td>
   </tr>
   <tr>
-    <th>python</th><td><div class="chart-bar" style="width: 100%;">0.57s&nbsp;</div></td>
-  </tr>
-</table>
-<h3>Binary Trees</h3>
-<table class="chart">
-  <tr>
-    <th>luajit (-joff)</th><td><div class="chart-bar" style="width: 20%;">0.11s&nbsp;</div></td>
-  </tr>
-  <tr>
-    <th>wren</th><td><div class="chart-bar wren" style="width: 41%;">0.22s&nbsp;</div></td>
+    <th>api_foreign_method</th>
+    <td>
+      <div class="chart-bar" style="width: 100%;">Wren 0.137s&nbsp;</div>
+      <div class="chart-bar goldcrest" style="width: 74%;">Goldcrest 0.101s&nbsp;</div>
+    </td>
+    <td class="ratio">1.4&times;</td>
   </tr>
   <tr>
-    <th>ruby</th><td><div class="chart-bar" style="width: 46%;">0.24s&nbsp;</div></td>
+    <th>api_call</th>
+    <td>
+      <div class="chart-bar" style="width: 100%;">Wren 0.023s&nbsp;</div>
+      <div class="chart-bar goldcrest" style="width: 74%;">Goldcrest 0.017s&nbsp;</div>
+    </td>
+    <td class="ratio">1.4&times;</td>
   </tr>
   <tr>
-    <th>python</th><td><div class="chart-bar" style="width: 71%;">0.37s&nbsp;</div></td>
+    <th>for</th>
+    <td>
+      <div class="chart-bar" style="width: 100%;">Wren 0.033s&nbsp;</div>
+      <div class="chart-bar goldcrest" style="width: 76%;">Goldcrest 0.025s&nbsp;</div>
+    </td>
+    <td class="ratio">1.3&times;</td>
   </tr>
   <tr>
-    <th>python3</th><td><div class="chart-bar" style="width: 73%;">0.38s&nbsp;</div></td>
+    <th>string_equals</th>
+    <td>
+      <div class="chart-bar" style="width: 100%;">Wren 0.084s&nbsp;</div>
+      <div class="chart-bar goldcrest" style="width: 80%;">Goldcrest 0.067s&nbsp;</div>
+    </td>
+    <td class="ratio">1.3&times;</td>
   </tr>
   <tr>
-    <th>lua</th><td><div class="chart-bar" style="width: 100%;">0.52s&nbsp;</div></td>
-  </tr>
-</table>
-<h3>Recursive Fibonacci</h3>
-<table class="chart">
-  <tr>
-    <th>luajit (-joff)</th><td><div class="chart-bar" style="width: 17%;">0.10s&nbsp;</div></td>
-  </tr>
-  <tr>
-    <th>wren</th><td><div class="chart-bar wren" style="width: 35%;">0.20s&nbsp;</div></td>
+    <th>delta_blue</th>
+    <td>
+      <div class="chart-bar" style="width: 100%;">Wren 0.061s&nbsp;</div>
+      <div class="chart-bar goldcrest" style="width: 84%;">Goldcrest 0.051s&nbsp;</div>
+    </td>
+    <td class="ratio">1.2&times;</td>
   </tr>
   <tr>
-    <th>ruby</th><td><div class="chart-bar" style="width: 39%;">0.22s&nbsp;</div></td>
-  </tr>
-  <tr>
-    <th>lua</th><td><div class="chart-bar" style="width: 49%;">0.28s&nbsp;</div></td>
-  </tr>
-  <tr>
-    <th>python</th><td><div class="chart-bar" style="width: 90%;">0.51s&nbsp;</div></td>
-  </tr>
-  <tr>
-    <th>python3</th><td><div class="chart-bar" style="width: 100%;">0.57s&nbsp;</div></td>
+    <th>method_call</th>
+    <td>
+      <div class="chart-bar" style="width: 100%;">Wren 0.051s&nbsp;</div>
+      <div class="chart-bar goldcrest" style="width: 86%;">Goldcrest 0.044s&nbsp;</div>
+    </td>
+    <td class="ratio">1.2&times;</td>
   </tr>
 </table>
 
-**Shorter bars are better.** Each benchmark is run ten times and the best time
-is kept. It only measures the time taken to execute the benchmarked code
-itself, not interpreter startup.
+**Shorter bars are better.** Each pair of bars has a scale of its own, where Wren
+is the full width, and the number on the right tells how many times faster
+Goldcrest is. The geometric mean of them all is 1.5.
 
-These were run on my MacBook Pro 2.3 GHz Intel Core i7 with 16 GB of 1,600 MHz
-DDR3 RAM. Tested against Lua 5.2.3, LuaJIT 2.0.2, Python 2.7.5, Python 3.3.4,
-ruby 2.0.0p247. LuaJIT is run with the JIT *disabled* (i.e. in bytecode
-interpreter mode) since I want to support platforms where JIT-compilation is
-disallowed. LuaJIT with the JIT enabled is *much* faster than all of the other
-languages benchmarked, including Goldcrest, because Mike Pall is a robot from
-the future.
+Each benchmark is run 15 times, the two languages taking turns on the same core,
+and the best time is kept. It only measures the time taken to execute the
+benchmarked code itself, not interpreter startup. The shortest ones take about
+0.02 seconds, so their last digit is mostly noise.
 
-The benchmark harness and programs are
-[here](https://github.com/wren-lang/wren/tree/main/test/benchmark).
+These were run in December 2026 on an AMD Ryzen 9 9950X3D with Windows 11. Both
+virtual machines were built with Clang 23.1.7 and `-O3`. Wren is its main branch,
+which calls itself 0.4.0.
+
+Programs with many objects or large maps also take less memory, `map_numeric` 80 MB
+instead of 102. The smallest take about 1 MB more, 6.6 MB instead of 5.4.
+
+The programs are in `test/benchmark`, and Wren's are
+[here](https://github.com/wren-lang/wren/tree/main/test/benchmark). They do not
+cover everything: none of them sorts a list or searches a string, for example.
 
 ## Why is Goldcrest fast?
 
@@ -244,8 +275,8 @@ which makes its job harder. Lua also tries very hard to be compatible across a
 wide range of hardware and compilers. If you have a C89 compiler for it, odds are
 very good that you can run Lua on it.
 
-Goldcrest cares about compatibility, but it requires C99 or C++98 and IEEE
-double precision floats. That may exclude some edge case hardware, but makes
-things like NaN tagging, computed gotos, and some other tricks possible.
+Goldcrest asks for more: a compiler that knows C++26, and IEEE double precision
+floats. That excludes older compilers and some edge case hardware, but makes things
+like NaN tagging, computed gotos, and some other tricks possible.
 
 <script src="script.js"></script>

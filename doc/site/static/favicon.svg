@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -64 612 612">
+  <title>Goldcrest</title>
+  <style>
+    #body { fill: #333b46; }
+    @media (prefers-color-scheme: dark) { #body { fill: #dfe4ea; } }
+  </style>
+  <path id="body" d="M96.7 26.1 C33.5 65.4 0 158.6 0 240.6 A243.1 243.1 0 0 0 394.0 431.3 L168 356 L118 250 L184 168 L162 250 L204 322 L524 433 L462.6 362.4 L594 402.5 L578 364 L612 338 L488.4 313.3 L253 156.1 L265.5 114.7 L341.2 88 L263.5 74.9 A96 96 0 0 0 171.7 7.1 C147.7 7.1 118.8 12.4 96.7 26.1 Z"/>
+  <path id="crown" fill="#fdbe0c" d="M33.7 0 L178 0 L211 15.5 L250 84 L166 42 L75.7 42 Z"/>
+</svg>

@@ -1,7 +1,13 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="doc/site/static/goldcrest-dark.svg">
+  <img src="doc/site/static/goldcrest.svg" alt="Goldcrest" width="240">
+</picture>
+
 ## Goldcrest is a small, fast, class-based concurrent scripting language
 
 Think Smalltalk in a Lua-sized package with a dash of Erlang and wrapped up in
-a familiar, modern [syntax][].
+a familiar, modern [syntax][]. Goldcrest grew out of [Wren](https://wren.io), and is
+a [fork of it](#a-fork-of-wren).
 
 ```dart
 System.print("Hello, world!")
@@ -19,13 +25,13 @@ var adjectives = Fiber.new {
 while (!adjectives.isDone) System.print(adjectives.call())
 ```
 
- *  **Goldcrest is small.** The VM implementation is under [4,000
+ *  **Goldcrest is small.** The VM implementation is under [4,500
     semicolons][src]. You can skim the whole thing in an afternoon. It's *small*,
     but not *dense*. It is readable and [lovingly-commented][nan].
 
- *  **Goldcrest is fast.** A fast single-pass compiler to tight bytecode, and a
-    compact object representation help Goldcrest [compete with other dynamic
-    languages][perf].
+ *  **Goldcrest is fast.** It has a fast single-pass compiler to tight bytecode
+    and a compact object representation, and runs Wren's benchmarks [about 1.5
+    times as fast as Wren][perf].
 
  *  **Goldcrest is class-based.** There are lots of scripting languages out
     there, but many have unusual or non-existent object models. Goldcrest places

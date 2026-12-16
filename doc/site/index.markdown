@@ -23,13 +23,13 @@ var adjectives = Fiber.new {
 while (!adjectives.isDone) System.print(adjectives.call())
 </pre>
 
- *  **Goldcrest is small.** The VM implementation is under [4,000
-    semicolons][src]. You can skim the whole thing in an afternoon. It's *small*,
-    but not *dense*. It is readable and [lovingly-commented][nan].
+ *  **Goldcrest is small.** The VM implementation is under 4,500 semicolons.
+    You can skim the whole thing in an afternoon. It's *small*, but not
+    *dense*. It is readable and lovingly-commented.
 
- *  **Goldcrest is fast.** A fast single-pass compiler to tight bytecode, and a
-    compact object representation help Goldcrest [compete with other dynamic
-    languages][perf].
+ *  **Goldcrest is fast.** It has a fast single-pass compiler to tight bytecode
+    and a compact object representation, and runs Wren's benchmarks [about 1.5
+    times as fast as Wren][perf].
 
  *  **Goldcrest is class-based.** There are lots of scripting languages out
     there, but many have unusual or non-existent object models. Goldcrest places
@@ -51,8 +51,6 @@ for Wren mostly run on Goldcrest, but not the other way around.
 If you like the sound of this, [let's get started][started].
 
 [syntax]: syntax.html
-[src]: https://github.com/wren-lang/wren/tree/main/src
-[nan]: https://github.com/wren-lang/wren/blob/46c1ba92492e9257aba6418403161072d640cb29/src/wren_value.h#L378-L433
 [perf]: performance.html
 [classes]: classes.html
 [fibers]: concurrency.html
