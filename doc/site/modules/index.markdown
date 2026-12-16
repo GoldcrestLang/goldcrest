@@ -20,11 +20,12 @@ provide interfaces for this.
 ## Optional modules
 
 Optional modules are available in the Goldcrest project, but whether they are included is
-up to the host. They are written in Goldcrest and C, with no external dependencies, so
-including them in your application is as easy as a simple compile flag.
+up to the host. They are written in Goldcrest and C++, with no external dependencies, and
+are a part of every build by default.
 
-Since they aren't *needed* by the VM itself to function, you can
-disable some or all of them, so check if your host has them available.
+The VM itself doesn't *need* them to function. Defining `GOLDCREST_OPT_META` or
+`GOLDCREST_OPT_RANDOM` as 0 when it is compiled leaves them out, so check if your
+host has them available.
 
 So far there are a few optional modules:
 

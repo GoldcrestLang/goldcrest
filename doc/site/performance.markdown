@@ -278,5 +278,3 @@ very good that you can run Lua on it.
 Goldcrest asks for more: a compiler that knows C++26, and IEEE double precision
 floats. That excludes older compilers and some edge case hardware, but makes things
 like NaN tagging, computed gotos, and some other tricks possible.
-
-<script src="script.js"></script>

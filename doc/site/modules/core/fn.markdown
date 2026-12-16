@@ -12,7 +12,7 @@ A first class function&mdash;an object that wraps an executable chunk of code.
 Creates a new function from... `function`. Of course, `function` is already a
 function, so this really just returns the argument. It exists mainly to let you
 create a "bare" function when you don't want to immediately pass it as a [block
-argument](../functions.html#block-arguments) to some other method.
+argument](../../functions.html#block-arguments) to some other method.
 
 <pre class="snippet">
 var fn = Fn.new {

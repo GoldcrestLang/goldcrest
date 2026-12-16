@@ -151,7 +151,7 @@ var fiber = Fiber.new {
 }
 
 fiber.try()
-System.print(fiber.error) //> Num does not implement method 'badMethod'.
+System.print(fiber.error) //> Num does not implement 'badMethod'.
 </pre>
 
 ### **isDone**

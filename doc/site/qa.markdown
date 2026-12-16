@@ -1,40 +1,54 @@
 ^title Q & A
 
-## Why did you create Wren?
+## Is this Wren?
 
-Other creative endeavors aren't immediately met with existential crises, but
-for some reason programmers don't seem to like new languages. Here's the niche
-I'm trying to fill:
+It was. Goldcrest is a fork of [Wren][], made from its main branch of November
+2025. The design of the language, most of its core library and a good part of this
+documentation are the work of Bob Nystrom and the other [authors][] of Wren. If you
+know Wren, you know nearly all of Goldcrest.
 
-There are a few scripting languages used for embedding in applications. Lua is
-the main one. TCL used to be. There's also Guile, increasingly JavaScript, and
-some applications embed Python. I'm an ex-game developer, so when I think
-"scripting", I tend to think "game scripting".
+[wren]: https://wren.io
+[authors]: https://github.com/wren-lang/wren/blob/main/AUTHORS
 
-Lua is nice: it's small, simple, and fast. But&mdash;and I don't mean this as a
-criticism&mdash;it's also weird if you're used to languages like C++ and Java.
-The syntax is different. The semantics, especially the object model are
-unusual. Anyone can get used to 1-based indexing, but things like metatables
-really show that objects were bolted onto Lua after the fact.
+## Then why a fork?
 
-I think there's room for a language as simple as Lua, but that feels natural to
-someone with an OOP background. Wren is my attempt at that.
+To change things that Wren can't change without breaking what others have built on
+it:
 
-## Why classes?
+ *  **The language.** Goldcrest has [assignment operators][] like `+=`, [named
+    arguments][], and [formats][] for numbers in strings.
 
-Thanks to JavaScript's popularity, lots of people are discovering prototypes
-right now, and the paradigm is experiencing a popularity boom. I think
-prototypes are interesting, but after [several years playing with them][finch],
-I concluded (like many people on the original Self project that invented
-prototypes) that classes are more usable.
+ *  **The API.** It is made for C++ and uses what C++ is good at: a function becomes a
+    method of a script in one line, and handles release themselves. Wren's API is in
+    C, so that programs in C can use it. Those can't use Goldcrest.
 
-[finch]: http://finch.stuffwithstuff.com/
+ *  **The virtual machine.** It is [about 1.5 times as fast][performance] on Wren's own
+    benchmarks, and the host can stop a script that never ends.
 
-Here's an example of that kind of object-oriented programming in Lua:
+[assignment operators]: variables.html#assignment
+[named arguments]: method-calls.html
+[formats]: values.html#interpolation
+[performance]: performance.html
 
-<pre class="snippet">
--- account.lua
+## Do my Wren scripts run on it?
 
+Mostly. Scripts that use what Goldcrest has added do not run on Wren, though, which
+is why they end in `.crest`.
+
+## Why that name?
+
+The goldcrest is the smallest bird of Europe, smaller even than the wren, and it wears a
+golden crown.
+
+## Why not Lua?
+
+[Lua][] is small, simple and fast, and it may well be the right choice for you. But
+it is unusual if you are used to languages like C++, Java or Python: lists start at
+1, and instead of classes it has metatables to build them from.
+
+This is a class in Lua:
+
+<pre class="snippet" data-lang="lua">
 Account = {}
 Account.__index = Account
 
@@ -54,14 +68,12 @@ account = Account.create(1000)
 account:withdraw(100)
 </pre>
 
-Here's the same example in Wren:
+And this is the same one in Goldcrest:
 
 <pre class="snippet">
-//account.wren
-
 class Account {
   construct new(balance) { _balance = balance }
-  withdraw(amount) { _balance = _balance - amount }
+  withdraw(amount) { _balance -= amount }
 }
 
 // create and use an Account
@@ -69,111 +81,60 @@ var account = Account.new(1000)
 account.withdraw(100)
 </pre>
 
-Classes have a reputation for complexity because most of the widely used
-languages with them are quite complex: C++, Java, C#, Ruby, and Python. I hope
-to show with Wren that it is those languages that are complex, and not classes
-themselves.
+[lua]: https://www.lua.org
 
-Smalltalk, the language that inspired most of those languages, is famously
-simple. Its syntax [fits on an index card][card]. My aim is to keep Wren that
-minimal while still having the expressive power of [classes](classes.html).
+## Why C++26, when so many compilers don't know it yet?
 
-[card]: http://www.jarober.com/blog/blogView?showComments=true&title=Readability+is+Key&entry=3506312690
+Because the code gets shorter and safer with it, both in the VM and in programs that
+embed it. It does cost something: you need a recent compiler, and platforms that only
+have an old one are out of reach.
+
+## Can I run scripts I don't trust?
+
+A script can only do what you let it: it has no access to files, the network or
+anything else that your program does not offer it. One that never ends can be stopped
+with [`interrupt`][interrupt], and endless recursion is a runtime error.
+
+There are limits to that. Goldcrest does not restrict how much memory a script uses,
+and although a [fuzzer][] keeps looking for scripts that crash the VM, nobody can
+promise that there are none. If a lot is at stake, run the VM in a process of its own.
+
+[interrupt]: embedding/configuring-the-vm.html#interrupt
+[fuzzer]: contributing.html#fuzzing
 
 ## Why compile to bytecode?
 
-The [performance page](performance.html) has more details, but the short answer
-is that bytecode is a nice trade-off between performance and simplicity. Also:
+The [performance page][performance] has more details, but the short answer is that
+bytecode is a nice trade-off between performance and simplicity. Also:
 
  *  Many devices like iPhones and game consoles don't allow executing code
     generated at runtime, which rules out just-in-time compilation.
 
- *  I think [fibers][] are a really powerful tool, and implementing them is
-    straightforward in a bytecode VM that doesn't use the native stack.
+ *  [Fibers][] are a really powerful tool, and implementing them is straightforward in
+    a bytecode VM that doesn't use the native stack.
 
 [fibers]: concurrency.html
 
 ## Why is the VM stack-based instead of register-based?
 
-Bytecode VMs come in two flavors. Stack-based VMs have short (usually one byte)
-instructions whose operands are implicitly understood to be at the top of the
-stack. That means you often have a couple of instructions to push some stuff on
-the stack and then an instruction to do something.
+A stack-based VM has short instructions, which find their operands on top of the
+stack. `a = b + c` takes four of them: push `b`, push `c`, add, store `a`. In a
+register-based VM like Lua's it can be a single, larger one that says where all three
+are.
 
-Register-based VMs have big instructions (usually 32 bits) that contain both an
-opcode and a couple of numbers indicating where in the stack the operands can
-be found. This is cool because it means, that, for example, this Lua statement:
+Fewer instructions are often faster, but they are also more work for the compiler, and
+Goldcrest's is supposed to stay simple. It would not gain as much either. Operators
+are methods in Goldcrest, and any class can define them. A method expects its
+arguments next to each other on top of the stack, so they would have to be copied
+there anyway.
 
-<pre class="snippet">
-a = b + c
-</pre>
+What Goldcrest does instead is to have instructions of its own for the operators that
+are used the most. `+` on numbers or strings is done right there. Only for other types
+does it become a method call.
 
-Can be a single bytecode instruction. In a stack-based language, it would be
-four&mdash;push `b`, push `c`, add, store `a`. (Though note that in both cases
-you've got 32 total bits of code.)
+## Where is the command-line tool?
 
-Lua used to be stack-based and switched to register-based and got a speed
-boost. Why not use registers for Wren?
+There is none. Goldcrest is made to be embedded, and what a script can do is up to
+the host. To try out the language, [`goldcrest_test`][trying] runs simple scripts.
 
-I've implemented a [register-based VM
-before](http://finch.stuffwithstuff.com/). I think it's a cool model, but I
-don't think it would bring much benefit for Wren. It's more effort to compile,
-and I'm trying to keep Wren's implementation as simple as possible.
-
-In return for that complexity, you can generate fewer instructions. However, I
-don't think Wren would be able to take advantage of that. Wren doesn't
-currently have any dedicated instructions for arithmetic. Operators are just
-regular method calls and can call user-defined procedures.
-
-The calling convention for methods requires all of their parameters to be at
-the top of the caller's stack so that they can become bottom of the callee's
-stack frame window. To call `+` in Wren, we still have to push the arguments on
-top of the stack. Likewise, the method calling convention places the return
-value where the first argument was, so we'd have to move it back down to the
-destination slot after the call.
-
-It may be worth having dedicated instructions for arithmetic that special case
-the built-in types before falling back to user-defined operator methods (which
-I assume is what Lua does since they added operator overloading late in the
-language's development). If that happens, it may be possible to switch to
-register-based.
-
-But I'm not convinced it would be an actual performance win. A lot of details
-of the language affect whether a register-based VM is better. For example,
-assignments are statements in Lua but expressions in Wren, which would make
-them harder to compile to efficient register-based code.
-
-## What about your other languages?
-
-This is a strange question if you don't happen to know [who I am][me]. In the
-past, I've hacked on and blogged about a couple of other hobby languages like
-[Finch][] and [Magpie][].
-
-[me]: http://journal.stuffwithstuff.com
-[magpie]: http://magpie-lang.org/
-
-I started Finch to learn more about implementing an interpreter and also about
-the prototype paradigm. I learned a ton about both. Critically, I learned that
-I really prefer classes over prototypes. I started retrofitting classes into
-Finch but realized it was too big of a change, and thus Wren was born.
-
-Wren is a replacement for Finch to me. I gave it a new name mainly so that I
-can keep Finch around in case other people want to take it and do something
-with it. I don't have any intention to work on it anymore.
-
-Magpie is a trickier one. I really like the ideas behind Magpie. It's the
-general-purpose language I wish I had much of the time. I love pattern matching
-and multiple dispatch. I like how it integrates the event-based IO of [libuv][]
-with the simplicity of fibers.
-
-[libuv]: https://github.com/joyent/libuv
-
-But it's also a much more challenging project. As a general-purpose language,
-there's a ton of library work to do before Magpie is useful for anything. It
-has some unresolved GC issues. And I'm frankly not skilled enough right now to
-implement multiple dispatch efficiently.
-
-Meanwhile, since I started working on Magpie, [Julia](http://julialang.org/)
-appeared and [Dylan](http://opendylan.org/) *re*appeared. I created Magpie
-partially to carry the torch of multiple dispatch, but others are starting to
-spread that light now.
+[trying]: getting-started.html#trying-out-the-language

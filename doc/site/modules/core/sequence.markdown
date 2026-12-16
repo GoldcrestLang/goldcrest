@@ -12,7 +12,7 @@ core [iterator protocol][] can extend this to get a number of helpful methods.
 Tests whether all the elements in the sequence pass the `predicate`.
 
 Iterates over the sequence, passing each element to the function `predicate`.
-If it returns something [false](../control-flow.html#truth), stops iterating
+If it returns something [false](../../control-flow.html#truth), stops iterating
 and returns the value. Otherwise, returns `true`.
 
 <pre class="snippet">

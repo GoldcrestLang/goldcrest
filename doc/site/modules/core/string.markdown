@@ -46,7 +46,7 @@ new string as a substring of the original.
 <pre class="snippet">
 var example = "hello goldcrest"
 System.print(example[0...5])   //> hello
-System.print(example[-4..-1])  //> goldcrest
+System.print(example[-9..-1])  //> goldcrest
 </pre>
 
 If you want to work with a string as a sequence numeric code points, call the

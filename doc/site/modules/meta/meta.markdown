@@ -1,7 +1,7 @@
 ^title Meta Class
 
 This class contains static methods to list a module's top-level variables and to compile
-Goldcrest expressions and source code into closures (i.e. [functions](functions.html)) at runtime.
+Goldcrest expressions and source code into closures (i.e. [functions](../../functions.html)) at runtime.
 
 It must be imported from the [meta](meta.html) module:
 

@@ -343,7 +343,7 @@ that just contains methods to be inherited by other classes, it doesn't need
 and won't have a constructor.
 
 Like other methods, constructors can obviously have arguments, and can be
-overloaded by [arity](#signature). A constructor *must* be a named method with
+overloaded by [arity](method-calls.html#signature). A constructor *must* be a named method with
 a (possibly empty) argument list. Operators, getters, and setters cannot be
 constructors.
 
@@ -589,7 +589,7 @@ class Pegasus is Unicorn {
   }
 }
 
-Pegasus.new("Fred") //> My name is Fred
+Pegasus.new("Fred") //> My name is Fred.
 </pre>
 
 ## Super

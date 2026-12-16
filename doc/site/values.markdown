@@ -251,7 +251,7 @@ var slice = list[1..3]
 System.print(slice) //> [b, c, d]
 
 var string = "hello goldcrest"
-var goldcrest = string[-4..-1]
+var goldcrest = string[-9..-1]
 System.print(goldcrest) //> goldcrest
 </pre>
 

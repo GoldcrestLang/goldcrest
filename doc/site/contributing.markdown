@@ -1,127 +1,86 @@
 ^title Contributing
 
-Like the bird, Wren's ecosystem is small but full of life. Almost everything is
-under active development and there's lots to do. We'd be delighted to have you
-help.
+Goldcrest is small enough to be read in a few evenings, and that is the best way
+to start: `src/include/goldcrest.hpp` is what a host sees, `src/vm` is the
+compiler and the virtual machine, and `src/optional` has the "random" and "meta"
+modules.
 
-The first thing to do is to join [the discord community][discord] (or [the mailing list][list]) and say,
-"Hi". There are no strangers to Wren, just friends we haven't met yet.
+## Building and testing
 
-## Growing the ecosystem
+[Getting started](getting-started.html#building-goldcrest) tells what it takes to
+build Goldcrest. After a change, build it and run all the tests:
 
-The simplest and often most helpful way to join the Wren party is to be a Wren
-*user*. Create an application that embeds Wren. Write a library or a handy
-utility in Wren. Add syntax highlighting support for Wren to your favorite text
-editor. Share that stuff and it will help the next Wren user to come along.
+    $ cmake --build build
+    $ ctest --test-dir build
 
-If you do any of the above, let us know by adding it to [the wiki][wiki].   
-We like to keep track of:
+Most of the tests are scripts in `test/`. To run only some of them, name a directory
+or the beginning of a file in there:
 
-[wiki]: https://github.com/wren-lang/wren/wiki
+    $ python util/test.py --app build/goldcrest_test language/assignment
 
-* [Applications][] that host Wren as a scripting language.
-* [Modules][] written in Wren that others can use.
-* [Language bindings][] that let you interact with Wren from other
-  languages.
-* [Tools and utilities][] that make it easier to be a Wren programmer.
+### Writing a test
 
-[applications]: https://github.com/wren-lang/wren/wiki/Applications
-[modules]: https://github.com/wren-lang/wren/wiki/Modules
-[language bindings]: https://github.com/wren-lang/wren/wiki/Language-Bindings
-[tools and utilities]: https://github.com/wren-lang/wren/wiki/Tools
+A test says what it expects in its comments, so what it checks is next to the line
+that does it:
 
-## Contributing to Wren
+<pre class="snippet">
+System.print(1 + 2) // expect: 3
+</pre>
 
-You're also more than welcome to contribute to Wren itself, both the core VM and
-the command-line interpreter. The source is developed [on GitHub][github]. Our
-hope is that the codebase, tests, and [documentation][docs] are easy to
-understand and contribute to. If they aren't, that's a bug.
+There is also `// expect error` for a line that does not compile, and
+`// expect runtime error: ` with the message. Every change of what Goldcrest does needs
+a test, and every fixed bug too: one that fails without the fix.
 
-You can learn how to build wren on the [getting started page](getting-started.html#building-wren).
+### Other ways to build it
 
-### Finding something to hack on
+Bugs in a virtual machine like to hide. These CMake options make them show, and
+all the tests should pass with each:
 
-Between the [issue tracker][issue] and searching for `TODO` comments in the
-code, it's pretty easy to find something that needs doing, though we don't
-always do a good job of writing everything down.
+* `GOLDCREST_ASSERTIONS` checks the invariants of the VM while it runs.
+* `GOLDCREST_GC_STRESS` collects garbage on every allocation. It finds objects
+  that nothing keeps alive, and is very slow.
+* `GOLDCREST_SEPARATE_OBJECTS` gives each object an allocation of its own, so
+  that AddressSanitizer sees when one is used after it was freed.
+* `GOLDCREST_PLAIN_VALUES` stores values as structs, for platforms where [NaN
+  tagging][] is not possible.
 
-If nothing there suits your fancy, new ideas are welcome as well! If you have an
-idea for a significant change or addition, please file a [proposal][] to discuss
-it before writing lots of code. Wren tries very *very* hard to be minimal which
-means often having to say "no" to language additions, even really cool ones.
+[nan tagging]: performance.html#a-compact-value-representation
 
-### Hacking on docs
+### Fuzzing
 
-The [documentation][] is one of the easiest&mdash;and most
-important!&mdash;parts of Wren to contribute to. The source for the site is
-written in [Markdown][] and lives under `doc/site`. A
-simple Python 3 script, `util/generate_docs.py`, converts that to HTML and CSS.
+There is a fuzzer for [AFL++][], which starts from the tests and looks for scripts
+that crash the VM. `test/fuzz/fuzz.cpp` says how to build it, and then this runs it
+on all cores:
 
-[documentation]: /
-[markdown]: http://daringfireball.net/projects/markdown/
+    $ python3 util/fuzz.py build/fuzz/goldcrest_fuzz --minutes 10
 
+It is worth running after a change to the compiler, the interpreter loop or the
+garbage collector. A crash that it finds gets a test.
+
+[afl++]: https://aflplus.plus
+
+## Changing the code
+
+Please follow the style of the code around yours: `camelCase` names, `{` on a line of
+its own, two spaces of indentation, and lines of about 80 columns. Comments tell why
+something is the way it is, and what one could get wrong.
+
+Goldcrest tries hard to stay small. Before you add something to the language, think
+of whether a method or a module could do it instead.
+
+What a user of Goldcrest notices goes to `CHANGELOG.md`, under "Unreleased". If it is
+not obvious how to use it, it needs a place in this documentation too.
+
+## Changing the documentation
+
+This site is written in [Markdown][] and lives in `doc/site`. A Python script turns it
+into HTML in `build/docs`. It needs the `markdown` package:
+
+    $ pip install markdown
     $ python util/generate_docs.py
 
-This generates the site in `build/docs/`. You can run any simple static web
-server from there. Python includes one:
+With `--watch` it goes on and converts a page again when you save it. With `--serve`
+it also shows the site at `http://localhost:8000`, and converts what has changed when
+you reload a page.
 
-    $ cd build/docs
-    $ python -m http.server
-
-Running that script every time you change a line of Markdown can be slow,
-so there is also a file watching version that will automatically regenerate the
-docs when you edit a file:
-
-    $ python util/generate_docs.py --watch
-
-### Hacking on the VM
-
-The basic process is simple:
-
-1. **Make sure you can build and run the tests locally.** It's good to ensure
-   you're starting from a happy place before you poke at the code. Running the
-   tests is as simple as [building the vm project](getting-started.html#building-wren),
-   which generates `bin/wren_test` and then running the following python 3 script:
-
-        $ python util/test.py
-
-    If there are no failures, you're good to go.
-
-2. **[Fork the repo][fork] so you can change it locally.** Please make your
-   changes in separate [feature branches][] to make things a little easier.
-
-3. **Change the code.** Please follow the style of the surrounding code. That
-   basically means `camelCase` names, `{` on the next line, keep within 80
-   columns, and two spaces of indentation. If you see places where the existing
-   code is inconsistent, let us know.
-
-4. **Write some tests for your new functionality.** They live under `test/`.
-   Take a look at some existing tests to get an idea of how to define
-   expectations.
-
-5. **Make sure the tests all pass, both the old ones and your new ones.**
-
-6. **Add your name and email to the [AUTHORS][] file if you haven't already.**
-
-7. **Send a [pull request][].** Pat yourself on the back for contributing to a
-   fun open source project! 
-
-## Getting help
-
-If at any point you have questions, feel free to [file an issue][issue] or ask
-on the [discord community][discord] (or the [mailing list][list]). If you're a Redditor, try the
-[/r/wren_lang][subreddit] subreddit. You can also email me directly (`robert` at
-`stuffwithstuff.com`) if you want something less public.
-
-[mit]: http://opensource.org/licenses/MIT
-[github]: https://github.com/wren-lang/
-[fork]: https://help.github.com/articles/fork-a-repo/
-[docs]: https://github.com/wren-lang/wren/tree/main/doc/site
-[issue]: https://github.com/wren-lang/wren/issues
-[proposal]: https://github.com/wren-lang/wren/labels/proposal
-[feature branches]: https://www.atlassian.com/git/tutorials/comparing-workflows/centralized-workflow
-[authors]: https://github.com/wren-lang/wren/tree/main/AUTHORS
-[pull request]: https://github.com/wren-lang/wren/pulls
-[list]: https://groups.google.com/forum/#!forum/wren-lang
-[subreddit]: https://www.reddit.com/r/wren_lang/
-[discord]: https://discord.gg/Kx6PxSX
+[markdown]: https://daringfireball.net/projects/markdown/

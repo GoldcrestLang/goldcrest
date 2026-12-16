@@ -14,7 +14,7 @@ simple bugs where your code doesn't follow the language's grammar, like:
 Goldcrest detects these errors as soon as it tries to read your code. When it
 hits one, you get a friendly error message, like:
 
-    [main line 1] Error on '*': Unexpected token for expression.
+    [main line 1] Error at '*': Expected expression.
 
 Some slightly more "semantic" errors fall into this bucket too. Things like
 using a variable that hasn't been defined, or declaring two variables with the
@@ -27,7 +27,7 @@ var a = "twice"
 
 Goldcrest tells you:
 
-    [main line 2] Error on 'a': Top-level variable is already defined.
+    [main line 2] Error at '"twice"': Module variable is already defined.
 
 Note that it does this before it executes *any* code. Unlike some other
 scripting languages, Goldcrest tries to help you find your errors as soon as
@@ -59,7 +59,13 @@ foo.someRandomMethod
 
 If you run this, Goldcrest will print:
 
-    Foo does not implement method 'someRandomMethod'.
+    Foo does not implement 'someRandomMethod'.
+    [main line 6] in (script)
+
+If there is a method with a similar name, the error says so, since most of these are
+typos. `[1, 2].cout` gives:
+
+    List does not implement 'cout'. Did you mean 'count'?
 
 Then it stops executing code. Unlike some other languages, Goldcrest doesn't
 keep plugging away after a runtime error has occurred. A runtime error implies
@@ -115,7 +121,7 @@ System.print("Caught error: " + error)
 
 It prints:
 
-    Caught error: Num does not implement method 'badMethod'.
+    Caught error: Num does not implement 'badMethod'.
 
 The called fiber can no longer be used, but any other fibers can proceed as
 usual. When a fiber has been aborted because of a runtime error, you can also
@@ -127,7 +133,7 @@ System.print(fiber.error)
 
 This also prints:
 
-    Num does not implement method 'badMethod'.
+    Num does not implement 'badMethod'.
 
 If you have a chain of fiber calls and a runtime error occurs, it will walk the
 chain looking for a `try` call, so this can also be used to capture runtime
