@@ -32,8 +32,10 @@ it:
 
 ## Do my Wren scripts run on it?
 
-Mostly. Scripts that use what Goldcrest has added do not run on Wren, though, which
-is why they end in `.crest`.
+[Nearly always][coming]. Scripts that use what Goldcrest has added do not run on Wren,
+though, which is why they end in `.crest`.
+
+[coming]: coming-from-wren.html
 
 ## Why that name?
 

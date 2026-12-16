@@ -88,6 +88,16 @@ std::expected&lt;double, std::string> root(double n)
 
 An exception the function throws does the same.
 
+If the error is about a name that the script got wrong, `goldcrest::nearest()` finds
+the one it probably meant, or returns an empty string if none is similar. The errors
+of the VM use it for their "Did you mean":
+
+<pre class="snippet" data-lang="cpp">
+constexpr std::array&lt;std::string_view, 3> kDrinks = {"tea", "coffee", "water"};
+
+const std::string_view meant = goldcrest::nearest("cofee", kDrinks);  // "coffee"
+</pre>
+
 ### State
 
 A function usually wants to do something to your program, so it can take the
@@ -157,6 +167,23 @@ options.foreignMethod = [](std::string_view module, std::string_view className,
 It is passed the module containing the class declaration, the name of the class
 containing the method, whether or not it's a static method, and the method's
 signature. What was bound with `bind()` is not asked for here.
+
+To find out where in the script it was called, for a log say, a foreign method can go
+through `vm.frames()`. These are the calls in progress in the current fiber, the
+innermost first, each with its module, function and line:
+
+<pre class="snippet" data-lang="cpp">
+void logWhere(goldcrest::Vm& vm)
+{
+  for (const goldcrest::Frame& frame : vm.frames())
+  {
+    std::cout &lt;&lt; frame.module &lt;&lt; ":" &lt;&lt; frame.line &lt;&lt; " in " &lt;&lt; frame.function &lt;&lt; "\n";
+  }
+}
+</pre>
+
+Calls inside the core library, like that of `each()`, are left out. The names are
+only good until the method returns.
 
 While your foreign method is executing, the VM is completely suspended. No other
 fibers run until your foreign method returns. You should *not* try to resume the

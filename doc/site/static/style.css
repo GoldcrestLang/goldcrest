@@ -506,6 +506,16 @@ table.chart .chart-bar + .chart-bar {
   margin: 2px 0 8px 0;
 }
 
+/* The tables of names on the page for those who come from Wren.*/
+table.names {
+  border-spacing: 0;
+}
+
+table.names th, table.names td {
+  padding: 3px 14px 3px 0;
+  vertical-align: top;
+}
+
 /* Precedence table on expressions page.*/
 table.precedence th {
   font: 500 11px var(--subheader);

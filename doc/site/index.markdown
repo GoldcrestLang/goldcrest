@@ -46,7 +46,7 @@ while (!adjectives.isDone) System.print(adjectives.call())
 ---
 
 Goldcrest is a fork of [Wren][], the language that all of this comes from. Scripts
-for Wren mostly run on Goldcrest, but not the other way around.
+for Wren [mostly run on Goldcrest][coming], but not the other way around.
 
 If you like the sound of this, [let's get started][started].
 
@@ -57,3 +57,4 @@ If you like the sound of this, [let's get started][started].
 [embedding]: embedding
 [started]: getting-started.html
 [wren]: https://wren.io
+[coming]: coming-from-wren.html

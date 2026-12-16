@@ -1,3 +1,8 @@
+// Prism has no C++ here: it is C with more keywords.
+Prism.languages.cpp = Prism.languages.extend('c', {
+  keyword: /\b(?:auto|bool|break|case|char|class|const|constexpr|continue|default|delete|do|double|else|enum|explicit|false|float|for|if|inline|int|long|namespace|new|nullptr|operator|private|public|return|short|signed|sizeof|static|static_assert|static_cast|struct|switch|template|this|true|typename|unsigned|using|virtual|void|while)\b/
+})
+
 window.onload = function() {
   var blocks = document.querySelectorAll('pre.snippet')
   blocks.forEach((element) => {

@@ -87,7 +87,20 @@ This exits with:
     Subscript must be a number or a range.
     [main line 2] in (script)
 
-These are the two most common kinds of runtime errors, but there are others.
+A method that calls itself without ever stopping is a runtime error too. One fiber
+can have 65536 calls in progress:
+
+<pre class="snippet">
+class Countdown {
+  static from(n) { from(n - 1) }
+}
+Countdown.from(10)
+</pre>
+
+That ends with "Stack overflow." The stack trace of such an error would be very
+long, so when it has more than 40 calls, only the first and the last 20 are shown.
+
+These are the most common kinds of runtime errors, but there are others.
 Stuff like out of bounds errors on lists, calling a function with the wrong
 number of arguments, etc.
 

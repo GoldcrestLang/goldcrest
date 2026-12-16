@@ -32,7 +32,8 @@ script:
 Once you have that, it's time to [learn the language](syntax.html), and then to read
 the [embedding guide][embedded].
 
-Goldcrest is a fork of [Wren][]. The [command-line tool](cli) and the
+Goldcrest is a fork of [Wren][], and there is a [page for those who come from
+it](coming-from-wren.html). The [command-line tool](cli) and the
 [page to try it in the browser](try) are Wren's: they do not know what Goldcrest
 has added.
 

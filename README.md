@@ -50,8 +50,8 @@ while (!adjectives.isDone) System.print(adjectives.call())
 Goldcrest is a fork of [Wren](https://github.com/wren-lang/wren) 0.4.0, made for
 [embedding][] in C++. It adds to the language, with `a += b`, `call(name: value)` and
 `"%.2(price)"` among others, so it goes by another name: scripts for Wren mostly run
-on Goldcrest, but not the other way around. [CHANGELOG.md](CHANGELOG.md) has the
-list.
+on Goldcrest, but not the other way around. [Coming from Wren][coming] tells what to
+look out for, and [CHANGELOG.md](CHANGELOG.md) has the whole list.
 
 The library is `src/`, with `src/include/goldcrest.hpp` as its API:
 
@@ -87,3 +87,4 @@ ctest --test-dir build
 [classes]: doc/site/classes.markdown
 [fibers]: doc/site/concurrency.markdown
 [embedding]: doc/site/embedding/index.markdown
+[coming]: doc/site/coming-from-wren.markdown

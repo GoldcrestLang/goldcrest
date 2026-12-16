@@ -470,7 +470,27 @@ fields.
 
 ## Metaclasses and static members
 
-**TODO**
+A method that begins with `static` belongs to the class itself, and you call it on
+that instead of on an instance:
+
+<pre class="snippet">
+class Horse {
+  static legs { 4 }
+}
+
+System.print(Horse.legs) //> 4
+</pre>
+
+This works because a class is an object too, and like every object it is an instance
+of a class, its *metaclass*. Each class has one of its own, which has the static
+methods. The metaclass of `Horse` calls itself "Horse metaclass":
+
+<pre class="snippet">
+System.print(Horse.type) //> Horse metaclass
+</pre>
+
+You rarely need to think about them. What matters is that inside a static method,
+`this` is the class. There is no instance, so there are no [fields](#fields) either.
 
 ### Static fields
 
@@ -574,7 +594,7 @@ Each class gets to control how it may be constructed independently of its base
 classes. However, constructor *initializers* are inherited since those are
 instance methods on the new object.
 
-This means you can do `super` calls inside a constructor:
+This means you can call the one of the superclass from a constructor, with [`super`](#super):
 
 <pre class="snippet">
 class Unicorn {
@@ -593,9 +613,6 @@ Pegasus.new("Fred") //> My name is Fred.
 </pre>
 
 ## Super
-
-**TODO: Integrate better into page. Should explain this before mentioning
-super above.**
 
 Sometimes you want to invoke a method on yourself, but using methods defined in
 one of your [superclasses](classes.html#inheritance). You typically do this in
