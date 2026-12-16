@@ -50,4 +50,13 @@ System.print("søméஃthîng"[2..6]) // expect: méஃ
 System.print("søméஃthîng"[2...6]) // expect: mé
 System.print("søméஃthîng"[2...7]) // expect: méஃ
 
-// TODO: Strings including invalid UTF-8.
+// Bytes that are not UTF-8 are characters of their own: ones that start nothing,
+// a sequence that is cut short, one written longer than need be, and a code point
+// after the last.
+for (string in ["\xff", "\x80", "a\xffb", "\xe0\x80", "é\x80\x80", "\xf0\x9f\x99", "\xc0\x80", "\xf7\xbf\xbf\xbf"]) {
+  if (string[0..-1] != string) System.print(string.bytes.toList)
+  if (string.toList.join() != string) System.print(string.bytes.toList)
+}
+System.print("a\xffb"[1..2] == "\xffb") // expect: true
+System.print("a\xffb"[-1..0] == "b\xffa") // expect: true
+System.print("é\x80"[1..2] == "\x80") // expect: true

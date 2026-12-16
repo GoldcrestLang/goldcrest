@@ -145,7 +145,8 @@ inline constexpr int MAX_METHODS = 65535;
 inline constexpr int FLEXIBLE_ARRAY = 0;
 
 // For a function that the interpreter loop calls, but rarely. Put inside of the
-// loop, its code would take registers from the instructions that matter.
+// loop, its code would take registers from the instructions that matter. And for
+// one that needs much room on the stack, called from one that recurses.
 #if defined( _MSC_VER ) && !defined( __clang__ )
   #define NOINLINE [[msvc::noinline]]
 #else

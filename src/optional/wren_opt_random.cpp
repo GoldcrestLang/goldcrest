@@ -56,7 +56,7 @@ static void seed1(wren::Vm& vm)
 {
   Well512& well = vm.foreign<Well512>(0);
 
-  srand(static_cast<uint32_t>(vm.get<double>(1)));
+  srand(toBits(vm.get<double>(1)));
   for (int i = 0; i < 16; i++)
   {
     well.state[i] = rand();
@@ -69,7 +69,7 @@ static void seed16(wren::Vm& vm)
 
   for (int i = 0; i < 16; i++)
   {
-    well.state[i] = static_cast<uint32_t>(vm.get<double>(i + 1));
+    well.state[i] = toBits(vm.get<double>(i + 1));
   }
 }
 

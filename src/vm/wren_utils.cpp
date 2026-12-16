@@ -155,6 +155,7 @@ int utf8::decode(const uint8_t* bytes, uint32_t length)
   // Single byte (i.e. fits in ASCII).
   if (*bytes <= 0x7f) return *bytes;
 
+  const int size = sequenceSize(*bytes);
   int value;
   uint32_t remainingBytes;
   if ((*bytes & 0xe0) == 0xc0)
@@ -195,7 +196,9 @@ int utf8::decode(const uint8_t* bytes, uint32_t length)
     value = value << 6 | (*bytes & 0x3f);
   }
 
-  return value;
+  // A code point has only one way to be written, and there are none after the
+  // last.
+  return value <= 0x10ffff && encodedSize(value) == size ? value : -1;
 }
 
 int utf8::sequenceSize(uint8_t byte)

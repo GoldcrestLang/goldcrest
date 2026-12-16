@@ -171,6 +171,16 @@ private:
   IntBuffer slots_{vm};
 };
 
+// The 32 bits that bitwise operators work on. The detour by way of a wider
+// integer is for negative numbers: converting them to an unsigned one right away
+// is undefined, and does give other results on other processors. So is converting
+// one that has no room there, like infinity: that has none of the bits.
+inline uint32_t toBits(double num)
+{
+  if (!(num > -0x1p63 && num < 0x1p63)) return 0;
+  return static_cast<uint32_t>(static_cast<int64_t>(num));
+}
+
 // Room for any double converted to a string using "%.14g". Example:
 //
 //     -1.12345678901234e-1022

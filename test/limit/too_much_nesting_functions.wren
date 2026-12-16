@@ -1,0 +1,2 @@
+Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { Fn.new { // expect error
+}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}

@@ -418,6 +418,25 @@ static void testCalls()
 
 // Misspelled names ------------------------------------------------------------
 
+// A fiber can be left by one script and resumed by another.
+static void testSuspendedFiber()
+{
+  Host host;
+  wren::Vm vm(optionsFor(host));
+  check(vm.interpret("main", R"wren(
+var fiber = Fiber.new {
+  var before = "before"
+  var sent = Fiber.yield("yielded")
+  var after = "after"
+  System.print("%(before) %(sent) %(after)")
+}
+fiber.transfer()
+)wren"), "a fiber yields to nobody");
+  check(vm.interpret("main", "fiber.transfer(\"sent\")") &&
+            host.printed == "before sent after\n",
+        "and goes on in the next script");
+}
+
 static void testNearest()
 {
   const std::array<std::string_view, 6> names{"width", "height", "title",
@@ -648,6 +667,7 @@ int main()
   testHeap();
   testBinding();
   testCalls();
+  testSuspendedFiber();
   testNearest();
   testVariableHints();
   if (failures > 0) return 1;

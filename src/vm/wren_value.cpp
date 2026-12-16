@@ -683,25 +683,19 @@ ObjString* ObjString::join(WrenVM* vm, const ObjList* strings,
 ObjString* ObjString::fromRange(WrenVM* vm, ObjString* source, int start,
                                 uint32_t count, int step)
 {
-  uint8_t* from = source->bytes();
-  int length = 0;
+  size_t length = 0;
   for (uint32_t i = 0; i < count; i++)
   {
-    length += utf8::sequenceSize(from[start + i * step]);
+    length += source->characterAt(start + i * step).size();
   }
 
   ObjString* result = allocateString(vm, length);
 
-  uint8_t* to = result->bytes();
+  char* to = result->value;
   for (uint32_t i = 0; i < count; i++)
   {
-    int index = start + i * step;
-    int codePoint = utf8::decode(from + index, source->length - index);
-
-    if (codePoint != -1)
-    {
-      to += utf8::encode(codePoint, to);
-    }
+    const std::string_view character = source->characterAt(start + i * step);
+    to += character.copy(to, character.size());
   }
 
   hashString(result);
@@ -759,6 +753,28 @@ ObjString* ObjString::format(WrenVM* vm, std::string_view format,
 
   hashString(string);
   return string;
+}
+
+std::string_view ObjString::characterAt(uint32_t index) const
+{
+  const auto sizeAt = [this](uint32_t at) -> uint32_t
+  {
+    const uint8_t* byte = reinterpret_cast<const uint8_t*>(value) + at;
+    return utf8::decode(byte, length - at) == -1 ? 1 : utf8::sequenceSize(*byte);
+  };
+
+  // In the middle of a sequence, unless what comes before is none.
+  if ((value[index] & 0xc0) == 0x80)
+  {
+    for (uint32_t back = 1; back <= 3 && back <= index; back++)
+    {
+      if ((value[index - back] & 0xc0) == 0x80) continue;
+      if (sizeAt(index - back) > back) return {};
+      break;
+    }
+  }
+
+  return text().substr(index, sizeAt(index));
 }
 
 ObjString* ObjString::codePointAt(WrenVM* vm, uint32_t index)

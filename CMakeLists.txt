@@ -30,6 +30,20 @@ target_compile_definitions(wren PUBLIC
   $<$<BOOL:${WREN_GC_STRESS}>:WREN_DEBUG_GC_STRESS=1>
   $<$<BOOL:${WREN_SEPARATE_OBJECTS}>:WREN_DEBUG_SEPARATE_OBJECTS=1>)
 
+# A fuzzer for AFL++ or libFuzzer, and nothing else: see test/fuzz/fuzz.cpp.
+option(WREN_FUZZER "Build the fuzzer, with the VM under ASan and UBSan")
+if(WREN_FUZZER)
+  set(WREN_SANITIZERS address,undefined -fno-sanitize-recover=undefined -O1 -g)
+  target_compile_definitions(wren PUBLIC DEBUG WREN_DEBUG_SEPARATE_OBJECTS=1)
+  target_compile_options(wren PRIVATE -fsanitize=fuzzer-no-link,${WREN_SANITIZERS})
+  add_executable(wren_fuzz test/fuzz/fuzz.cpp)
+  target_compile_options(wren_fuzz PRIVATE -fsanitize=fuzzer,${WREN_SANITIZERS})
+  target_link_options(wren_fuzz PRIVATE -fsanitize=fuzzer,address,undefined)
+  target_link_libraries(wren_fuzz PRIVATE wren)
+  set_target_properties(wren_fuzz PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+  return()
+endif()
+
 # The runner for test/: runs a script, with the API tests' foreign methods.
 file(GLOB WREN_TEST_SOURCES CONFIGURE_DEPENDS test/*.cpp test/api/*.cpp)
 add_executable(wren_test ${WREN_TEST_SOURCES})

@@ -354,18 +354,18 @@ static void runtimeError(WrenVM* vm)
     // Every fiber along the call chain gets aborted with the same error.
     current->error = error;
 
+    // Unhook the caller, since we will never resume and return to it.
+    ObjFiber* caller = current->takeCaller();
+
     // If the caller ran this fiber using "try", give it the error and stop.
-    if (current->state == FiberState::Try)
+    if (current->state == FiberState::Try && caller != nullptr)
     {
       // Make the caller's try method return the error message.
-      current->caller->stackTop[-1] = vm->fiber->error;
-      vm->fiber = current->caller;
+      caller->stackTop[-1] = error;
+      vm->fiber = caller;
       return;
     }
 
-    // Otherwise, unhook the caller since we will never resume and return to it.
-    ObjFiber* caller = current->caller;
-    current->caller = nullptr;
     current = caller;
   }
 
@@ -1265,7 +1265,8 @@ static wren::Result runInterpreter(WrenVM* vm, ObjFiber* fiber)
       if (fiber->numFrames == 0)
       {
         // See if there's another fiber to return to. If not, we're done.
-        if (fiber->caller == nullptr)
+        ObjFiber* resumingFiber = fiber->takeCaller();
+        if (resumingFiber == nullptr)
         {
           // Store the final result value at the beginning of the stack so the
           // host can get it.
@@ -1274,8 +1275,6 @@ static wren::Result runInterpreter(WrenVM* vm, ObjFiber* fiber)
           return {};
         }
 
-        ObjFiber* resumingFiber = fiber->caller;
-        fiber->caller = nullptr;
         fiber = resumingFiber;
         vm->fiber = resumingFiber;
 

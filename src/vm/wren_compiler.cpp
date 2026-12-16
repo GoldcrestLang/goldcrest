@@ -47,6 +47,15 @@ static constexpr int MAX_JUMP = 1 << 16;
 //      "outside %(one + "%(two + "%(three)")")"
 static constexpr int MAX_INTERPOLATION_NESTING = 8;
 
+// The maximum depth that expressions, statements and functions can nest. The
+// compiler recurses into each of them, and code that nests without end must not
+// use up the stack of the host.
+static constexpr int MAX_NESTING = 512;
+
+// How many levels of [MAX_NESTING] a function takes. A [Compiler] is large, and
+// each function that is being compiled has one on the stack.
+static constexpr int FUNCTION_NESTING = 16;
+
 // The buffer size used to format a compile error message, excluding the header
 // with the module name and error location. A longer message is cut.
 static constexpr size_t ERROR_MESSAGE_SIZE = 512;
@@ -221,6 +230,13 @@ struct Parser
 
   // If a syntax or compile error has occurred.
   bool hasError = false;
+
+  // How many levels of [MAX_NESTING] are in use.
+  int nesting = 0;
+
+  // Whether the rest of the source is skipped. What is missing in it is not an
+  // error of its own then.
+  bool isAbandoned = false;
 
   Parser(WrenVM* vm, ObjModule* module, const char* source, bool printErrors)
     : vm(vm), module(module), source(source), tokenStart(source),
@@ -454,7 +470,7 @@ static void printError(Parser* parser, int line, std::string_view label,
                        std::string_view message)
 {
   parser->hasError = true;
-  if (!parser->printErrors) return;
+  if (!parser->printErrors || parser->isAbandoned) return;
 
   // Only report errors if there is anyone to handle them.
   const auto& report = parser->vm->options.error;
@@ -521,6 +537,38 @@ static void error(Compiler* compiler, std::format_string<First, Args...> format,
   error(compiler, ErrorText(format, std::forward<First>(first),
                             std::forward<Args>(args)...).text());
 }
+
+// Takes [levels] of [MAX_NESTING] for as long as it exists. It converts to false
+// if there are not that many left, after reporting that and moving the parser to
+// the end of the source: all that is left is to return.
+class Nesting
+{
+public:
+  explicit Nesting(Compiler* compiler, int levels = 1)
+    : parser_(compiler->parser), levels_(levels)
+  {
+    parser_->nesting += levels_;
+    if (isAllowed() || parser_->isAbandoned) return;
+
+    error(compiler, "Code is nested too deeply.");
+    parser_->isAbandoned = true;
+    parser_->next.type = TokenType::Eof;
+    parser_->current = parser_->next;
+  }
+
+  ~Nesting() { parser_->nesting -= levels_; }
+
+  Nesting(const Nesting&) = delete;
+  Nesting& operator=(const Nesting&) = delete;
+
+  explicit operator bool() const { return isAllowed(); }
+
+private:
+  bool isAllowed() const { return parser_->nesting <= MAX_NESTING; }
+
+  Parser* parser_;
+  int levels_;
+};
 
 // Adds [constant] to the constant pool and returns its index.
 static int addConstant(Compiler* compiler, Value constant)
@@ -831,9 +879,9 @@ static void readName(Parser* parser, TokenType type)
 }
 
 // Reads [digits] hex digits in a string literal and returns their number value.
-static int readHexEscape(Parser* parser, int digits, const char* description)
+static uint32_t readHexEscape(Parser* parser, int digits, const char* description)
 {
-  int value = 0;
+  uint32_t value = 0;
   for (int i = 0; i < digits; i++)
   {
     if (peekChar(parser) == '"' || peekChar(parser) == '\0')
@@ -858,15 +906,17 @@ static int readHexEscape(Parser* parser, int digits, const char* description)
 // Reads a hex digit Unicode escape sequence in a string literal.
 static void readUnicodeEscape(Parser* parser, ByteBuffer* string, int length)
 {
-  int value = readHexEscape(parser, length, "Unicode");
+  const uint32_t value = readHexEscape(parser, length, "Unicode");
+  if (value > 0x10ffff)
+  {
+    lexError(parser, "There is no code point after U+10FFFF.");
+    return;
+  }
 
   // Grow the buffer enough for the encoded result.
   int numBytes = utf8::encodedSize(value);
-  if (numBytes != 0)
-  {
-    string->fill(0, numBytes);
-    utf8::encode(value, string->data + string->count - numBytes);
-  }
+  string->fill(0, numBytes);
+  utf8::encode(value, string->data + string->count - numBytes);
 }
 
 // The bytes of [string] as text.
@@ -938,6 +988,8 @@ static void readRawString(Parser* parser)
   if(firstNewline != -1 && skipStart == firstNewline) offset = firstNewline + 1;
   if(lastNewline != -1 && skipEnd == lastNewline) count = lastNewline;
 
+  // Not terminated, there may be nothing after that first newline.
+  offset = std::min(offset, string.count);
   count -= (offset > count) ? count : offset;
 
   parser->next.value = Value(ObjString::create(
@@ -1495,8 +1547,6 @@ static void pushScope(Compiler* compiler)
 // Returns the number of local variables that were eliminated.
 static int discardLocals(Compiler* compiler, int depth)
 {
-  ASSERT(compiler->scopeDepth > -1, "Cannot exit top-level scope.");
-
   int local = compiler->numLocals - 1;
   while (local >= 0 && compiler->locals[local].depth >= depth)
   {
@@ -1524,6 +1574,8 @@ static int discardLocals(Compiler* compiler, int depth)
 // temporaries are still on the stack.
 static void popScope(Compiler* compiler)
 {
+  ASSERT(compiler->scopeDepth > -1, "Cannot exit top-level scope.");
+
   int popped = discardLocals(compiler, compiler->scopeDepth);
   compiler->numLocals -= popped;
   compiler->numSlots -= popped;
@@ -1804,6 +1856,9 @@ static bool finishBlock(Compiler* compiler)
 // initializer. In that case, this adds the code to ensure it returns `this`.
 static void finishBody(Compiler* compiler)
 {
+  Nesting nesting(compiler, FUNCTION_NESTING);
+  if (!nesting) return;
+
   bool isExpressionBody = finishBlock(compiler);
 
   if (compiler->isInitializer)
@@ -2075,6 +2130,36 @@ static void callMethod(Compiler* compiler, int numArgs, std::string_view name)
   emitCall(compiler, numArgs, methodSymbol(compiler, name));
 }
 
+// Compiles the block argument of a call to [called], after its "{" has been
+// consumed.
+//
+// This is not a part of the function that compiles the call, so that a call
+// without a block does not need room for a [Compiler] on the stack.
+NOINLINE static void blockArgument(Compiler* compiler, const Signature& called)
+{
+  Compiler fnCompiler(compiler->parser, compiler, false);
+
+  // Make a dummy signature to track the arity.
+  Signature fnSignature = {"", SignatureType::Method};
+
+  // Parse the parameter list, if any.
+  if (match(compiler, TokenType::Pipe))
+  {
+    finishParameterList(&fnCompiler, &fnSignature);
+    consume(compiler, TokenType::Pipe, "Expect '|' after function parameters.");
+  }
+
+  fnCompiler.fn->arity = fnSignature.arity;
+
+  finishBody(&fnCompiler);
+
+  // Name the function based on the method its passed to.
+  SignatureText blockName(called);
+  blockName.append(" block argument");
+
+  endCompiler(&fnCompiler, blockName);
+}
+
 // Compiles an (optional) argument list for a method call with [methodSignature]
 // and then calls it.
 static void methodCall(Compiler* compiler, Code instruction,
@@ -2107,27 +2192,7 @@ static void methodCall(Compiler* compiler, Code instruction,
     called.type = SignatureType::Method;
     called.arity++;
 
-    Compiler fnCompiler(compiler->parser, compiler, false);
-
-    // Make a dummy signature to track the arity.
-    Signature fnSignature = {"", SignatureType::Method};
-
-    // Parse the parameter list, if any.
-    if (match(compiler, TokenType::Pipe))
-    {
-      finishParameterList(&fnCompiler, &fnSignature);
-      consume(compiler, TokenType::Pipe, "Expect '|' after function parameters.");
-    }
-
-    fnCompiler.fn->arity = fnSignature.arity;
-
-    finishBody(&fnCompiler);
-
-    // Name the function based on the method its passed to.
-    SignatureText blockName(called);
-    blockName.append(" block argument");
-
-    endCompiler(&fnCompiler, blockName);
+    blockArgument(compiler, called);
   }
 
   // TODO: Allow Grace-style mixfix methods?
@@ -2965,6 +3030,9 @@ static const GrammarRule& getRule(TokenType type)
 // The main entrypoint for the top-down operator precedence parser.
 static void parsePrecedence(Compiler* compiler, Precedence precedence)
 {
+  Nesting nesting(compiler);
+  if (!nesting) return;
+
   nextToken(compiler->parser);
   GrammarFn prefix = getRule(compiler->parser->previous.type).prefix;
 
@@ -3333,6 +3401,9 @@ static void whileStatement(Compiler* compiler)
 // Unlike expressions, statements do not leave a value on the stack.
 static void statement(Compiler* compiler)
 {
+  Nesting nesting(compiler);
+  if (!nesting) return;
+
   if (match(compiler, TokenType::Break))
   {
     if (compiler->loop == nullptr)
@@ -3587,9 +3658,7 @@ static bool matchAttribute(Compiler* compiler) {
 static bool method(Compiler* compiler, Variable classVariable)
 {
   // Parse any attributes before the method and store them
-  if(matchAttribute(compiler)) {
-    return method(compiler, classVariable);
-  }
+  while (matchAttribute(compiler)) {}
 
   // TODO: What about foreign constructors?
   bool isForeign = match(compiler, TokenType::Foreign);
@@ -3866,10 +3935,7 @@ static void variableDefinition(Compiler* compiler)
 // like the non-curly body of an if or while.
 static void definition(Compiler* compiler)
 {
-  if(matchAttribute(compiler)) {
-    definition(compiler);
-    return;
-  }
+  while (matchAttribute(compiler)) {}
 
   if (match(compiler, TokenType::Class))
   {

@@ -6,6 +6,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <string_view>
+#include <utility>
 
 #include "wren_common.h"
 #include "wren_utils.h"
@@ -407,6 +408,10 @@ struct ObjString : Obj
   std::string_view text() const { return {value, length}; }
   uint8_t* bytes() { return reinterpret_cast<uint8_t*>(value); }
 
+  // The character that starts at byte [index]: a UTF-8 sequence, or one byte where
+  // there is no valid one. Empty in the middle of a sequence.
+  std::string_view characterAt(uint32_t index) const;
+
   // Creates a new string containing the code point that starts at byte [index].
   // If [index] points into the middle of a UTF-8 sequence, that is the one byte.
   ObjString* codePointAt(WrenVM* vm, uint32_t index);
@@ -700,6 +705,26 @@ struct ObjFiber : Obj
 
   // The innermost call.
   CallFrame& topFrame() { return frames[numFrames - 1]; }
+
+  // Whether this fiber waits for [other], or for one that waits for it.
+  bool isWaitingFor(const ObjFiber* other) const
+  {
+    while (other != nullptr && other != this) other = other->caller;
+    return other == this;
+  }
+
+  // Returns the fiber to go back to from this one, which forgets it. That is
+  // `nullptr` if there is none, or if it did not wait until now: something has
+  // transferred to it, and it has ended since.
+  ObjFiber* takeCaller()
+  {
+    ObjFiber* taken = std::exchange(caller, nullptr);
+    if (taken == nullptr || taken->numFrames == 0 || taken->hasError())
+    {
+      return nullptr;
+    }
+    return taken;
+  }
 
   // Ensures the stack has at least [needed] slots.
   void ensureStack(int needed)

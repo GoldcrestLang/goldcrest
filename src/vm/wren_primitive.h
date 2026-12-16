@@ -27,14 +27,6 @@ bool fail(WrenVM* vm, std::string_view message, Args... args)
   return false;
 }
 
-// The 32 bits that bitwise operators work on. The detour by way of a wider
-// integer is for negative numbers: converting them to an unsigned one right away
-// is undefined, and does give other results on other processors.
-inline uint32_t toBits(double num)
-{
-  return static_cast<uint32_t>(static_cast<int64_t>(num));
-}
-
 // Validates that the given [arg] is a function. Returns true if it is. If not,
 // reports an error and returns false.
 bool validateFn(WrenVM* vm, Value arg, const char* argName);

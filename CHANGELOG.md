@@ -116,6 +116,13 @@ up its memory by recursing.
 - A closure that outlives its fiber read freed memory: when the fiber was never
   resumed, or aborted, and then collected, the variables the closure shares with
   it turned into whatever came next. The closure now keeps the fiber.
+- Crashes of fibers after a `transfer()`: when a fiber called itself or one that
+  waits for it, which is the error it is without the transfer, and when a fiber
+  went back to a caller that had ended in the meantime. It has no caller then.
+- A function with a parameter that starts with a transfer to its own fiber got the
+  argument a second time, and read the wrong variables from there on.
+- A fiber that yielded a value without a caller, and that the host resumes later
+  with another script, had that value in its stack and read the wrong variables.
 - Crashes when garbage was collected at a bad moment: after the host asked for
   slots and before it filled them, at the first tokens of a source, while a
   compiler was being set up, and in the attributes of a class or a method.
@@ -126,12 +133,25 @@ up its memory by recursing.
   the wrong methods.
 - A source that ends inside a string right after a `%` or a `\`, or in `"""`, was
   read past its end. It is a compile error, as for any other unfinished string.
+- A raw string that ends right after its first line break, without the closing
+  `"""`, was read past its end, too.
+- A Unicode escape over the last code point, like `"\U00110000"`, is a compile
+  error. It was nothing in the string, or wrong bytes from `"\U80000000"` on.
+- A range of a string with bytes that are not UTF-8 had whatever was in memory in
+  the place of those. They are in it as they are, so `string[0..-1]` is always the
+  whole string. Iterating over a string does not leave any out either.
+- `List.filled()`, `String.fromCodePoint()`, `String.fromByte()`, seeds of `Random`
+  and bitwise operators did not expect numbers that are too large for an integer,
+  infinity among them: what came out depended on the processor.
 - `indexOf()`, `contains()`, `replace()` and `split()` wrote past the end of an
   array when what they look for has the byte 0xFF in it.
 - Code at the limits of the compiler wrote or read outside its arrays: a function
   that closes over more than 256 variables and a call with far too many arguments
   are compile errors, a `for` loop in a function with 254 local variables too, and
   so is a method defined twice in a class with a long name.
+- Code that nests very deeply, like thousands of parentheses or a few hundred
+  functions in each other, used up the stack of the host, which crashed. More than
+  512 levels are a compile error; a function takes 16 of them.
 - A jump over 65536 bytes of code, or a loop with a condition that long, is a
   compile error; it went to the wrong place.
 - A superclass that only the class statement refers to, as in

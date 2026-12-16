@@ -96,9 +96,6 @@ static bool runFiber(WrenVM* vm, ObjFiber* fiber, Value* args, bool isCall,
     if (fiber->caller != nullptr) return fail(vm, "Fiber has already been called.");
 
     if (fiber->state == FiberState::Root) return fail(vm, "Cannot call root fiber.");
-
-    // Remember who ran it.
-    fiber->caller = vm->fiber;
   }
 
   if (fiber->numFrames == 0)
@@ -106,13 +103,29 @@ static bool runFiber(WrenVM* vm, ObjFiber* fiber, Value* args, bool isCall,
     return fail(vm, "Cannot {} a finished fiber.", verb);
   }
 
+  // The frame of the running fiber does not know how far it is.
+  const bool isStarted = fiber == vm->fiber || fiber->numFrames > 1 ||
+      fiber->frames[0].ip != fiber->frames[0].closure->fn->code.data;
+
+  if (isCall)
+  {
+    // One that was transferred to has no caller, but can still be waiting for
+    // this one. It would have to return to itself in the end.
+    if (isStarted && fiber->isWaitingFor(vm->fiber))
+    {
+      return fail(vm, "Fiber has already been called.");
+    }
+
+    // Remember who ran it.
+    fiber->caller = vm->fiber;
+  }
+
   // When the calling fiber resumes, we'll store the result of the call in its
   // stack. If the call has two arguments (the fiber and the value), we only
   // need one slot for the result, so discard the other slot now.
   if (hasValue) vm->fiber->stackTop--;
 
-  if (fiber->numFrames == 1 &&
-      fiber->frames[0].ip == fiber->frames[0].closure->fn->code.data)
+  if (!isStarted)
   {
     // The fiber is being started for the first time. If its function takes a
     // parameter, bind an argument to it.
@@ -204,10 +217,7 @@ static bool fiber_try1(WrenVM* vm, Value* args)
 static bool fiber_yield(WrenVM* vm, Value* args)
 {
   ObjFiber* current = vm->fiber;
-  vm->fiber = current->caller;
-
-  // Unhook this fiber from the one that called it.
-  current->caller = nullptr;
+  vm->fiber = current->takeCaller();
   current->state = FiberState::Other;
 
   if (vm->fiber != nullptr)
@@ -222,23 +232,17 @@ static bool fiber_yield(WrenVM* vm, Value* args)
 static bool fiber_yield1(WrenVM* vm, Value* args)
 {
   ObjFiber* current = vm->fiber;
-  vm->fiber = current->caller;
-
-  // Unhook this fiber from the one that called it.
-  current->caller = nullptr;
+  vm->fiber = current->takeCaller();
   current->state = FiberState::Other;
 
-  if (vm->fiber != nullptr)
-  {
-    // Make the caller's run method return the argument passed to yield.
-    vm->fiber->stackTop[-1] = args[1];
+  // Make the caller's run method return the argument passed to yield.
+  if (vm->fiber != nullptr) vm->fiber->stackTop[-1] = args[1];
 
-    // When the yielding fiber resumes, we'll store the result of the yield
-    // call in its stack. Since Fiber.yield(value) has two arguments (the Fiber
-    // class and the value) and we only need one slot for the result, discard
-    // the other slot now.
-    current->stackTop--;
-  }
+  // When the yielding fiber resumes, we'll store the result of the yield
+  // call in its stack. Since Fiber.yield(value) has two arguments (the Fiber
+  // class and the value) and we only need one slot for the result, discard
+  // the other slot now.
+  current->stackTop--;
 
   return false;
 }
@@ -282,6 +286,7 @@ static bool list_filled(WrenVM* vm, Value* args)
 {
   if (!validateInt(vm, args[1], "Size")) return false;
   if (args[1].asNum() < 0) return fail(vm, "Size cannot be negative.");
+  if (args[1].asNum() > INT32_MAX) return fail(vm, "Size is too large.");
 
   uint32_t size = static_cast<uint32_t>(args[1].asNum());
   ObjList* list = ObjList::create(vm, size);
@@ -924,7 +929,7 @@ static bool string_fromCodePoint(WrenVM* vm, Value* args)
 {
   if (!validateInt(vm, args[1], "Code point")) return false;
 
-  int codePoint = static_cast<int>(args[1].asNum());
+  const double codePoint = args[1].asNum();
   if (codePoint < 0)
   {
     return fail(vm, "Code point cannot be negative.");
@@ -934,13 +939,14 @@ static bool string_fromCodePoint(WrenVM* vm, Value* args)
     return fail(vm, "Code point cannot be greater than 0x10ffff.");
   }
 
-  return result(args, ObjString::fromCodePoint(vm, codePoint));
+  return result(args, ObjString::fromCodePoint(
+      vm, static_cast<int>(codePoint)));
 }
 
 static bool string_fromByte(WrenVM* vm, Value* args)
 {
   if (!validateInt(vm, args[1], "Byte")) return false;
-  int byte = static_cast<int>(args[1].asNum());
+  const double byte = args[1].asNum();
   if (byte < 0)
   {
     return fail(vm, "Byte cannot be negative.");
@@ -1053,15 +1059,16 @@ static bool string_iterate(WrenVM* vm, Value* args)
 
   if (!validateInt(vm, args[1], "Iterator")) return false;
 
-  if (args[1].asNum() < 0) return result(args, FALSE_VAL);
-  uint32_t index = static_cast<uint32_t>(args[1].asNum());
+  const double previous = args[1].asNum();
+  if (previous < 0 || previous >= string->length) return result(args, FALSE_VAL);
+  uint32_t index = static_cast<uint32_t>(previous);
 
-  // Advance to the beginning of the next UTF-8 sequence.
+  // Advance to the beginning of the next character.
   do
   {
     index++;
     if (index >= string->length) return result(args, FALSE_VAL);
-  } while ((string->value[index] & 0xc0) == 0x80);
+  } while (string->characterAt(index).empty());
 
   return result(args, index);
 }
@@ -1079,8 +1086,9 @@ static bool string_iterateByte(WrenVM* vm, Value* args)
 
   if (!validateInt(vm, args[1], "Iterator")) return false;
 
-  if (args[1].asNum() < 0) return result(args, FALSE_VAL);
-  uint32_t index = static_cast<uint32_t>(args[1].asNum());
+  const double previous = args[1].asNum();
+  if (previous < 0 || previous >= string->length) return result(args, FALSE_VAL);
+  uint32_t index = static_cast<uint32_t>(previous);
 
   // Advance to the next byte.
   index++;
