@@ -1,12 +1,13 @@
-^title Try Wren
-
----
+^title Try Goldcrest
 
 <div id="examples">
 examples: &nbsp;
-<a class="button" id="try-hello">hello</a>
-<a class="button" id="try-loop">loop</a>
-<a class="button" id="try-fractal">fractal</a>
+<a class="button" data-example="hello">hello</a>
+<a class="button" data-example="formats">formats</a>
+<a class="button" data-example="fibers">fibers</a>
+<a class="button" data-example="names">named arguments</a>
+<a class="button" data-example="mistake">a mistake</a>
+<a class="button" data-example="fractal">fractal</a>
 </div>
 
 <div id="try-area">
@@ -15,11 +16,11 @@ examples: &nbsp;
 
   <div class="buttons">
     <a class="button" id="share">share</a>&bullet;
-    <a class="button" id="try-run">run</a>
+    <a class="button" id="try-run" title="Ctrl+Enter">run</a>
   </div>
 
 
-<div id="try-code" class="language-lua">System.print("hello wren")</div>
+<div id="try-code" class="language-lua">System.print("Hello, Goldcrest!")</div>
 
 <p id="try-result">no errors</p>
 <p>code output</p>
@@ -28,3 +29,6 @@ examples: &nbsp;
 </div>
 
 <div id="copied-popup"><p>URL copied to clipboard</p></div>
+
+This is the real thing, compiled to WebAssembly. The code runs in your browser and is
+not sent anywhere. A script that takes longer than 3 seconds is stopped.

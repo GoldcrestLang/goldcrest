@@ -48,6 +48,22 @@ if(GOLDCREST_FUZZER)
   return()
 endif()
 
+# The page to try Goldcrest in the browser, built with Emscripten: see
+# doc/try/try.cpp.
+if(EMSCRIPTEN)
+  add_executable(goldcrest_try doc/try/try.cpp)
+  target_link_libraries(goldcrest_try PRIVATE goldcrest)
+  # A single file also works in a page that is opened from the disk. A script that
+  # wants more memory than there is ends with an exception in JavaScript.
+  target_link_options(goldcrest_try PRIVATE
+    -sSINGLE_FILE -sMODULARIZE -sEXPORT_NAME=loadGoldcrest -sENVIRONMENT=web,node
+    -sEXPORTED_RUNTIME_METHODS=ccall -sSTACK_SIZE=4MB
+    -sALLOW_MEMORY_GROWTH -sMAXIMUM_MEMORY=256MB -sABORTING_MALLOC)
+  set_target_properties(goldcrest_try PROPERTIES CXX_SCAN_FOR_MODULES OFF
+    RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/doc/site/static)
+  return()
+endif()
+
 # The runner for test/: runs a script, with the API tests' foreign methods.
 file(GLOB GOLDCREST_TEST_SOURCES CONFIGURE_DEPENDS test/*.cpp test/api/*.cpp)
 add_executable(goldcrest_test ${GOLDCREST_TEST_SOURCES})

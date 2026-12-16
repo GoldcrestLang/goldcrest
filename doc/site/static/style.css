@@ -111,17 +111,6 @@ header h1 {
   font-family: var(--header);
 }
 
-/* The pages that are about Wren keep its font.*/
-html.wren {
-  --header: "Sanchez", helvetica, arial, sans-serif;
-}
-
-html.wren header h1 {
-  left: -8px;
-  font-weight: 400;
-  letter-spacing: 2px;
-}
-
 header h2 {
   position: absolute;
   left: 0;
@@ -606,7 +595,7 @@ Licensed under the MIT license https://github.com/microsoft/TypeScript-Website/b
     width: 100%;
   }
 
-  header h1, html.wren header h1 {
+  header h1 {
     position: relative;
     top: 10px;
     left: 0;

@@ -83,4 +83,12 @@ With `--watch` it goes on and converts a page again when you save it. With `--se
 it also shows the site at `http://localhost:8000`, and converts what has changed when
 you reload a page.
 
+The [page to try Goldcrest](try) runs the real VM, compiled to WebAssembly. After a
+change to the VM, the page needs a new build. With [Emscripten][] installed, this makes
+it:
+
+    $ emcmake cmake -S . -B build/web -DCMAKE_BUILD_TYPE=Release
+    $ cmake --build build/web
+
 [markdown]: https://daringfireball.net/projects/markdown/
+[emscripten]: https://emscripten.org

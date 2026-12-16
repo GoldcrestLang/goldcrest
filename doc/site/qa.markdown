@@ -136,7 +136,8 @@ does it become a method call.
 
 ## Where is the command-line tool?
 
-There is none. Goldcrest is made to be embedded, and what a script can do is up to
-the host. To try out the language, [`goldcrest_test`][trying] runs simple scripts.
+There is none. Goldcrest is made to be embedded, and what a script can do is up to the
+host. To try out the language, there is a [page that runs it in the browser](try), and
+[`goldcrest_test`][trying] for scripts in files.
 
 [trying]: getting-started.html#trying-out-the-language

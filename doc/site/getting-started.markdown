@@ -24,8 +24,8 @@ On its own, Goldcrest also builds its test suite:
 
 ## Trying out the language
 
-That leaves `goldcrest_test` in `build/`, which runs the tests and any simple
-script:
+You can [try it in your browser](try) without building anything. The build above
+leaves `goldcrest_test` in `build/`, which runs the tests and any simple script:
 
     $ build/goldcrest_test hello.crest
 
@@ -33,9 +33,7 @@ Once you have that, it's time to [learn the language](syntax.html), and then to 
 the [embedding guide][embedded].
 
 Goldcrest is a fork of [Wren][], and there is a [page for those who come from
-it](coming-from-wren.html). The [command-line tool](cli) and the
-[page to try it in the browser](try) are Wren's: they do not know what Goldcrest
-has added.
+it](coming-from-wren.html).
 
 [embedded]: embedding
 [wren]: https://wren.io

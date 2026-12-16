@@ -38,7 +38,7 @@ knows its name, and the other four are in this list of what may be different:
 
 A few things that used to go wrong silently are errors now, such as functions that
 close over more than 256 variables, and code nested more than 512 levels deep. The
-changelog has all of them.
+[changelog](changelog.html) has all of them.
 
 ## What is new in the language
 
@@ -184,5 +184,8 @@ single file of it all are gone. Use [CMake][building], or compile the files in
 
 ## What stayed with Wren
 
-The [command-line tool](cli) and its modules for files, processes and timers, and the
-[page to try it in the browser](try) run Wren. They know nothing of what is new here.
+The command-line tool is a [project of its own][cli], with modules for files, processes
+and timers. It runs Wren, and there is none for Goldcrest. To play with the language,
+there is a [page that runs it in the browser](try).
+
+[cli]: https://wren.io/cli

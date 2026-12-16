@@ -44,7 +44,8 @@ script can no longer hang its host or use up its memory by recursing.
   checks the arguments and converts them and the answer. `Options::bind()` takes a
   table of those for a class.
 - `Vm::frames()`, for a foreign method to find out which lines called it.
-- A CMake build: `add_subdirectory()` gives the target `goldcrest`.
+- A CMake build: `add_subdirectory()` gives the target `goldcrest`. It also works
+  with Emscripten, which is how the page to try Goldcrest in the browser is made.
 
 ### Changed
 
