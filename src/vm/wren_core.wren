@@ -180,6 +180,12 @@ class WhereSequence is Sequence {
 }
 
 class String is Sequence {
+  // What "%.2(value)" is compiled to.
+  static format_(value, format) {
+    if (value is Num) return value.format(format)
+    return value.toString.format(format)
+  }
+
   bytes { StringByteSequence.new(this) }
   codePoints { StringCodePointSequence.new(this) }
 

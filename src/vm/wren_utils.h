@@ -4,6 +4,7 @@
 #include <bit>
 #include <memory>
 #include <new>
+#include <span>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -169,6 +170,27 @@ private:
   // linear probing. A table of few names has none, they are compared one by one.
   IntBuffer slots_{vm};
 };
+
+// Room for any double converted to a string using "%.14g". Example:
+//
+//     -1.12345678901234e-1022
+//
+// So we have:
+//
+// + 1 char for sign
+// + 1 char for digit
+// + 1 char for "."
+// + 14 chars for decimal digits
+// + 1 char for "e"
+// + 1 char for "-" or "+"
+// + 4 chars for exponent
+// + 1 char for "\0"
+// = 24
+inline constexpr size_t MAX_NUMBER_TEXT = 24;
+
+// What "toString" of [number] gives. It may be in [buffer], which has to have room
+// for [MAX_NUMBER_TEXT].
+std::string_view numberText(double number, std::span<char> buffer);
 
 namespace utf8
 {

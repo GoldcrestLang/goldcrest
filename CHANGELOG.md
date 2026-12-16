@@ -30,6 +30,9 @@ up its memory by recursing.
   and are a single argument, a map:
   `Window.new("Help", {"width": 400, "height": 300})`. Any method that takes a map
   of options can be called like this.
+- Formats in interpolation: `"%.2(price)"` is the number with two decimals,
+  `"%8(name)"` the text at least 8 characters wide, `"%04x(n)"` hexadecimal. They are
+  like those of `std::format`. `Num.format()` and `String.format()` take the same.
 - Assignment operators: `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=` and
   `>>=`, on variables, fields, setters and subscripts. `a += b` is `a = a + b`,
   except that what comes before the last name or subscript is evaluated once:

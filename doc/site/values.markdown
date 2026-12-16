@@ -123,6 +123,43 @@ Arbitrarily complex expressions are allowed inside the parentheses:
 System.print("wow %((1..3).map {|n| n * n}.join())") //> wow 149
 </pre>
 
+A *format* between the percent sign and the parenthesis says how to write the
+value. This one is a number with two decimals:
+
+<pre class="snippet">
+System.print("Pi is about %.2(Num.pi)") //> Pi is about 3.14
+</pre>
+
+And this is a table, with the first column 8 characters wide and the numbers of
+the second aligned to the right:
+
+<pre class="snippet">
+for (entry in {"tea": 2.5, "coffee": 12}) {
+  System.print("%8(entry.key)%6.2(entry.value)")
+}
+//> tea       2.50
+//> coffee   12.00
+</pre>
+
+A format has these parts, in this order, and all of them can be left out:
+
+* `<`, `>` or `^` to align the value to the left, to the right or in the center.
+  Otherwise, numbers go to the right and everything else to the left.
+* `+` to give a number that isn't negative a plus sign.
+* `0` to pad a number with zeros instead of spaces.
+* The width: how many characters it is at least.
+* `.` and the number of decimals. For a string, it is how many characters of it
+  are used at most.
+* A letter for the notation of a number: `f` for decimals, which is the default if
+  you say how many, `e` for scientific, `g` for the shorter of the two, with the
+  number after the `.` as the count of all digits, `x` or `X` for hexadecimal, `b`
+  for binary and `o` for octal. The last four only write integers.
+
+What is not a number is converted with its `toString` first. To use a format that
+you have in a string, call [`format()`][format].
+
+[format]: modules/core/num.html#format(format)
+
 An interpolated expression can even contain a string literal which in turn has
 its own nested interpolations, but doing that gets unreadable pretty quickly.
 

@@ -138,6 +138,20 @@ Checks if the string ends with `suffix`.
 
 It is a runtime error if `suffix` is not a string.
 
+### **format**(format)
+
+The string in as many characters as the [format][] says.
+
+<pre class="snippet">
+System.print("[" + "tea".format("6") + "]")  //> [tea   ]
+System.print("[" + "tea".format(">6") + "]") //> [   tea]
+System.print("[" + "tea".format(".2") + "]") //> [te]
+</pre>
+
+It is a runtime error if `format` is not a format, or if it is one for numbers.
+
+[format]: ../../values.html#interpolation
+
 ### **indexOf**(search)
 
 Returns the index of the first byte matching `search` in the string or `-1` if

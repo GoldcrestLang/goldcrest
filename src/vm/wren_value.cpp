@@ -710,34 +710,8 @@ ObjString* ObjString::fromRange(WrenVM* vm, ObjString* source, int start,
 
 ObjString* ObjString::fromNumber(WrenVM* vm, double number)
 {
-  // Edge case: If the value is NaN or infinity, different versions of libc
-  // produce different outputs (some will format it signed and some won't). To
-  // get reliable output, handle it ourselves.
-  if (std::isnan(number)) return create(vm, "nan");
-  if (std::isinf(number))
-  {
-    return create(vm, number > 0.0 ? "infinity" : "-infinity");
-  }
-
-  // This is large enough to hold any double converted to a string using
-  // "%.14g". Example:
-  //
-  //     -1.12345678901234e-1022
-  //
-  // So we have:
-  //
-  // + 1 char for sign
-  // + 1 char for digit
-  // + 1 char for "."
-  // + 14 chars for decimal digits
-  // + 1 char for "e"
-  // + 1 char for "-" or "+"
-  // + 4 chars for exponent
-  // + 1 char for "\0"
-  // = 24
-  char buffer[24];
-  int length = snprintf(buffer, sizeof(buffer), "%.14g", number);
-  return create(vm, {buffer, static_cast<size_t>(length)});
+  char buffer[MAX_NUMBER_TEXT];
+  return create(vm, numberText(number, buffer));
 }
 
 ObjString* ObjString::fromCodePoint(WrenVM* vm, int codePoint)

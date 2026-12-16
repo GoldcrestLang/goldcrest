@@ -146,6 +146,21 @@ The binary (base-2) logarithm of the number. Returns `nan` if the base is negati
 
 The exponential `e` (Euler’s number) raised to the number. This: `eⁿ`. 
 
+### **format**(format)
+
+The number as a string, written as the [format][] says.
+
+<pre class="snippet">
+System.print(3.14159.format(".2")) //> 3.14
+System.print(7.format("03"))       //> 007
+System.print(255.format("x"))      //> ff
+</pre>
+
+It is a runtime error if `format` is not a format, or if it is for integers and the
+number is not one.
+
+[format]: ../../values.html#interpolation
+
 ### **min**(other)
 
 Returns the minimum value when comparing this number and `other`.

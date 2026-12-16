@@ -8,6 +8,7 @@
 
 #include "wren_common.h"
 #include "wren_core.h"
+#include "wren_format.h"
 #include "wren_primitive.h"
 #include "wren_value.h"
 
@@ -780,6 +781,32 @@ static bool num_toString(WrenVM* vm, Value* args)
   return result(args, ObjString::fromNumber(vm, args[0].asNum()));
 }
 
+// The format in [arg], which is the argument of "format(_)". If it is none, that
+// is the error.
+static std::optional<Format> validateFormat(WrenVM* vm, Value arg)
+{
+  if (!validateString(vm, arg, "Format")) return std::nullopt;
+
+  const std::optional<Format> format = Format::parse(arg.as<ObjString>()->text());
+  if (!format) fail(vm, "Invalid format '{}'.", arg.as<ObjString>()->text());
+  return format;
+}
+
+static bool num_format(WrenVM* vm, Value* args)
+{
+  const std::optional<Format> format = validateFormat(vm, args[1]);
+  if (!format) return false;
+
+  const double value = args[0].asNum();
+  if (format->isForIntegers() &&
+      (std::trunc(value) != value || std::fabs(value) >= 0x1p64))
+  {
+    return fail(vm, "Format '{}' is only for integers.",
+                args[1].as<ObjString>()->text());
+  }
+  return result(args, ObjString::create(vm, format->write(value)));
+}
+
 static bool object_same(WrenVM* vm, Value* args)
 {
   return result(args, args[1].equals(args[2]));
@@ -953,6 +980,20 @@ static bool string_codePointAt(WrenVM* vm, Value* args)
 
   // Decode the UTF-8 sequence.
   return result(args, utf8::decode(bytes + index, string->length - index));
+}
+
+static bool string_format(WrenVM* vm, Value* args)
+{
+  const std::optional<Format> format = validateFormat(vm, args[1]);
+  if (!format) return false;
+
+  if (format->isForNumbers())
+  {
+    return fail(vm, "Format '{}' is only for numbers.",
+                args[1].as<ObjString>()->text());
+  }
+  return result(args, ObjString::create(
+      vm, format->write(args[0].as<ObjString>()->text())));
 }
 
 static bool string_contains(WrenVM* vm, Value* args)
@@ -1344,6 +1385,7 @@ void wrenInitializeCore(WrenVM* vm)
             num_unary<[](double x) { return std::isnan(x); }>);
   primitive(vm, vm->numClass, "sign", num_sign);
   primitive(vm, vm->numClass, "toString", num_toString);
+  primitive(vm, vm->numClass, "format(_)", num_format);
   primitive(vm, vm->numClass, "truncate",
             num_unary<[](double x) { return std::trunc(x); }>);
 
@@ -1369,6 +1411,7 @@ void wrenInitializeCore(WrenVM* vm)
   primitive(vm, vm->stringClass, "iteratorValue(_)", string_iteratorValue);
   primitive(vm, vm->stringClass, "startsWith(_)", string_startsWith);
   primitive(vm, vm->stringClass, "toString", string_toString);
+  primitive(vm, vm->stringClass, "format(_)", string_format);
 
   vm->listClass = coreModule->variable("List").as<ObjClass>();
   primitive(vm, vm->listClass->classObj, "filled(_,_)", list_filled);

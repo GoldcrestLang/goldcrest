@@ -1,5 +1,7 @@
 #include <algorithm>
 #include <bit>
+#include <cmath>
+#include <cstdio>
 #include <cstring>
 
 #include "wren_utils.h"
@@ -79,6 +81,18 @@ void SymbolTable::mark() const
   // Keep track of how much memory is still in use.
   vm->bytesAllocated += capacity * sizeof(ObjString*);
   vm->bytesAllocated += slots_.capacity * sizeof(int);
+}
+
+std::string_view numberText(double number, std::span<char> buffer)
+{
+  // Edge case: If the value is NaN or infinity, different versions of libc
+  // produce different outputs (some will format it signed and some won't). To
+  // get reliable output, handle it ourselves.
+  if (std::isnan(number)) return "nan";
+  if (std::isinf(number)) return number > 0.0 ? "infinity" : "-infinity";
+
+  const int length = snprintf(buffer.data(), buffer.size(), "%.14g", number);
+  return {buffer.data(), static_cast<size_t>(length)};
 }
 
 int utf8::encodedSize(int codePoint)

@@ -7,6 +7,7 @@
 
 #include "wren_common.h"
 #include "wren_compiler.h"
+#include "wren_format.h"
 #include "wren_hints.h"
 #include "wren_vm.h"
 
@@ -153,6 +154,10 @@ struct Token
 
   // The parsed value if the token is a literal.
   Value value = UNDEFINED_VAL;
+
+  // For [TokenType::Interpolation], the format of the expression that follows: a
+  // part of the source, empty if there is none.
+  std::string_view format = {};
 };
 
 // A module variable, and the local variable its name may be a misspelling of.
@@ -940,11 +945,28 @@ static void readRawString(Parser* parser)
   makeToken(parser, TokenType::String);
 }
 
+// Reads the format after the "%" of an interpolation, if there is one.
+static std::string_view readFormat(Parser* parser)
+{
+  const char* const start = parser->currentChar;
+  const char* end = start;
+  while (Format::isPart(*end)) end++;
+
+  // What is not followed by "(" is no interpolation, whatever it is.
+  if (*end != '(') return {};
+
+  const std::string_view format(start, end);
+  if (!Format::parse(format)) lexError(parser, "Invalid format '{}'.", format);
+  parser->currentChar = end;
+  return format;
+}
+
 // Finishes lexing a string literal.
 static void readString(Parser* parser)
 {
   ByteBuffer string(parser->vm);
   TokenType type = TokenType::String;
+  std::string_view format;
 
   for (;;)
   {
@@ -962,7 +984,7 @@ static void readString(Parser* parser)
     {
       if (parser->numParens < MAX_INTERPOLATION_NESTING)
       {
-        // TODO: Allow format string.
+        format = readFormat(parser);
         if (nextChar(parser) != '(') lexError(parser, "Expect '(' after '%'.");
 
         parser->parens[parser->numParens++] = 1;
@@ -1012,6 +1034,7 @@ static void readString(Parser* parser)
   }
 
   parser->next.value = Value(ObjString::create(parser->vm, textOf(string)));
+  parser->next.format = format;
   makeToken(parser, type);
 }
 
@@ -2549,9 +2572,17 @@ static void stringInterpolation(Compiler* compiler, bool canAssign)
     literal(compiler, false);
     callMethod(compiler, 1, "addCore_(_)");
 
-    // The interpolated expression.
+    // The interpolated expression. With a format, it is an argument of
+    // "String.format_(_,_)".
+    const std::string_view format = compiler->parser->previous.format;
+    if (!format.empty()) loadCoreVariable(compiler, "String");
     ignoreNewlines(compiler);
     expression(compiler);
+    if (!format.empty())
+    {
+      emitConstant(compiler, Value(ObjString::create(compiler->vm(), format)));
+      callMethod(compiler, 2, "format_(_,_)");
+    }
     callMethod(compiler, 1, "addCore_(_)");
 
     ignoreNewlines(compiler);
