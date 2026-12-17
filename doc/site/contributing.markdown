@@ -83,6 +83,9 @@ With `--watch` it goes on and converts a page again when you save it. With `--se
 it also shows the site at `http://localhost:8000`, and converts what has changed when
 you reload a page.
 
+Every push to `main` runs the tests and puts the site online. `.github/workflows/ci.yml`
+says how.
+
 The [page to try Goldcrest](try) runs the real VM, compiled to WebAssembly. After a
 change to the VM, the page needs a new build. With [Emscripten][] installed, this makes
 it:

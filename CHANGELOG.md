@@ -10,9 +10,12 @@ covers is the language with its core library, and the embedding API in
 
 Goldcrest is a fork of [wren-lang/wren][upstream], made at [`99d2f0b8`][base], its
 main branch on 2025-11-19, with a git history of its own. The versions from 0.1.0 to
-0.4.0 below are Wren's, described in its own words and sections.
+0.4.0 below are Wren's, described in its own words and sections. Goldcrest counts on
+from there.
 
 ## [Unreleased]
+
+## [0.5.0] - 2026-12-17
 
 The first version under a name of its own. The VM and its API move to C++, and a
 script can no longer hang its host or use up its memory by recursing.
@@ -296,6 +299,8 @@ First declared version. Everything is new!
 
 [upstream]: https://github.com/wren-lang/wren
 [base]: https://github.com/wren-lang/wren/commit/99d2f0b8fc2686134b32b18166e037639f7e9f2c
+[unreleased]: https://github.com/GoldcrestLang/goldcrest/compare/0.5.0...main
+[0.5.0]: https://github.com/GoldcrestLang/goldcrest/releases/tag/0.5.0
 [0.4.0]: https://github.com/wren-lang/wren/releases/tag/0.4.0
 [0.3.0]: https://github.com/wren-lang/wren/releases/tag/0.3.0
 [0.2.0]: https://github.com/wren-lang/wren/releases/tag/0.2.0

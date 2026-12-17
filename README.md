@@ -45,6 +45,8 @@ while (!adjectives.isDone) System.print(adjectives.call())
     in applications. It has no dependencies, a small standard library,
     and [an easy-to-use API][embedding]. This fork is C++26.
 
+You can [try it in your browser][try], or read [the documentation][site].
+
 ## A fork of Wren
 
 Goldcrest is a fork of [Wren](https://github.com/wren-lang/wren) 0.4.0, made for
@@ -80,6 +82,8 @@ cmake --build build
 ctest --test-dir build
 ```
 
+[try]: https://goldcrestlang.github.io/goldcrest/try/
+[site]: https://goldcrestlang.github.io/goldcrest/
 [syntax]: doc/site/syntax.markdown
 [src]: src
 [nan]: src/vm/goldcrest_value.h

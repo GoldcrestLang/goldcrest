@@ -121,12 +121,10 @@ print(C_FORMAT_LINE.format(
     "", "files", "';'", "todos", "code", "comment", "empty", "total"))
 c_metrics("vm",       ["src/vm", "src/include"])
 c_metrics("optional", ["src/optional"])
-c_metrics("cli",      ["src/cli", "src/module"])
 
 print()
 print(GOLDCREST_FORMAT_LINE.format(
     "", "files", "todos", "code", "expects", "empty", "total"))
 goldcrest_metrics("core",      ["src/vm"])
 goldcrest_metrics("optional",  ["src/optional"])
-goldcrest_metrics("cli",       ["src/module"])
 goldcrest_metrics("test",      ["test"])

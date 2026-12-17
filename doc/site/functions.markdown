@@ -112,7 +112,7 @@ class Callable {
 }
 
 var fn = Callable.new()
-fn.call("goldcrest", "0.1.0")
+fn.call("goldcrest", "0.5.0")
 </pre>
 
 ## Block arguments

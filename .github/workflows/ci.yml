@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      # The image has CMake 3.
+      - run: pipx install "cmake>=4"
+      - run: $(pipx environment --value PIPX_BIN_DIR)/cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        env:
+          CXX: g++-14
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure
+
+  site:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: pip install markdown==3.10.2
+      - run: python util/generate_docs.py
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: build/docs
+
+  # GitHub Pages takes a public repository.
+  deploy:
+    if: github.ref == 'refs/heads/main' && !github.event.repository.private
+    needs: [test, site]
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    concurrency: pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
